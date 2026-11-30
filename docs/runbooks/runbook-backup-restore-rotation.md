@@ -19,15 +19,40 @@
 
 ### Scheduling Daily 24-Hour Backups
 
-Register the daily 24-hour Task Scheduler job on Windows hosts:
+#### Linux Hosts (Primary Supported Unattended Path)
+
+Provision a dedicated non-root least-privilege user (`bliss-backup`) with membership in the `docker` group, `0400` read access to the passphrase file, and `0700` write access to the off-volume backup root, then install the daily `systemd` timer (or `cron` job):
+
+```bash
+sudo ./scripts/install-backup-schedule.sh \
+  --install --mode systemd --user bliss-backup --at 02:00 \
+  --project-name bliss-staging \
+  --backup-root /var/backups/bliss-atelier \
+  --passphrase-file /etc/bliss-atelier/backup.key
+```
+
+`install-backup-schedule.sh` rejects `root` (UID `0`) and verifies before registering that the target user can access Docker, read the passphrase file, and write to the backup directory. Use `--mode cron` for hosts without `systemd`, `--status` to inspect, and `--uninstall` to remove. Unattended production 24-hour RPO enforcement remains blocked until a cloud VM and off-site object storage are provisioned.
+
+#### Windows Hosts (Elevated Administrator Required for Unattended)
+
+Register an unattended daily 24-hour Task Scheduler job on Windows hosts from an **elevated Administrator prompt** using a dedicated least-privilege service account (member of `docker-users`, read-only access to the passphrase file, write access to the off-volume backup directory):
 
 ```powershell
+# Option A: Dedicated service account with Password logon (runs whether logged in or logged out)
+$cred = Get-Credential -UserName '.\bliss-backup' -Message 'Enter service account password'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-BackupSchedule.ps1 `
-  -Install -At 02:00 -ComposeFile compose.staging.yaml -ProjectName bliss-staging `
+  -Install -At 02:00 -LogonType Password -Credential $cred `
+  -ComposeFile compose.staging.yaml -ProjectName bliss-staging `
+  -BackupRoot <off-volume-dir> -PassphraseFile <path-to-backup-passphrase>
+
+# Option B: S4U logon (runs whether logged in or logged out without storing a password; requires Administrator to register)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-BackupSchedule.ps1 `
+  -Install -At 02:00 -LogonType S4U -RunAsUser '.\bliss-backup' `
+  -ComposeFile compose.staging.yaml -ProjectName bliss-staging `
   -BackupRoot <off-volume-dir> -PassphraseFile <path-to-backup-passphrase>
 ```
 
-On Linux hosts, configure a matching daily `02:00 UTC` cron or `systemd` timer invoking `pwsh -NoProfile -File /opt/bliss/scripts/Backup-BlissRecovery.ps1 ...`. Note that unattended production 24-hour RPO enforcement remains blocked until a cloud VM and off-site object storage are provisioned.
+(`-LogonType Interactive` is for non-elevated local manual testing only; it does not run after logout.)
 
 ### Running an Off-Volume Encrypted Backup
 
