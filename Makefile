@@ -1,4 +1,4 @@
-.PHONY: setup build up down logs test docker-test format fmt k8s-up k8s-down k8s-drill k8s-status
+.PHONY: setup build up down logs test docker-test backup-drill format fmt k8s-up k8s-down k8s-drill k8s-status
 setup:
 	go run ./cmd/devstack secrets .local/dev
 build:
@@ -13,6 +13,8 @@ test:
 	go vet ./... && go test ./...
 docker-test:
 	powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Test-DockerCore.ps1
+backup-drill:
+	powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Test-BackupRestoreAndRotation.ps1
 format:
 	gofmt -w cmd internal web
 	npx prettier --write .
