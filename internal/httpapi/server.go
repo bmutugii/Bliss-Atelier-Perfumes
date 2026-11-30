@@ -78,6 +78,7 @@ type OrderService interface {
 	GetLatestPaymentAttempt(ctx context.Context, orderID string) (*orders.PaymentAttempt, error)
 	GetPaymentAttempts(ctx context.Context, orderID string) ([]orders.PaymentAttempt, error)
 	ConfirmPayment(ctx context.Context, orderID string, receiptNumber string, paidAmountKes ...int) error
+	ClaimPaymentAttempt(ctx context.Context, attemptID string) (bool, error)
 	UpdatePaymentAttempt(ctx context.Context, attemptID, status, providerTxID, providerRefID, errorMsg string) error
 	FindPaymentAttemptByProviderTx(ctx context.Context, providerTxID string) (*orders.PaymentAttempt, error)
 	FindInFlightPaymentAttempt(ctx context.Context, phone string, amountKes int, within time.Duration) (*orders.PaymentAttempt, error)
@@ -1736,6 +1737,13 @@ func initiatePickupSTK(ctx context.Context, orderStore OrderService, paymentProv
 	if order.PaymentMethod != "pay_now" && order.PaymentMethod != "mpesa" {
 		return nil, ""
 	}
+	claimed, claimErr := orderStore.ClaimPaymentAttempt(ctx, order.LatestAttempt.ID)
+	if claimErr != nil || !claimed {
+		order.LatestAttempt.Status = orders.AttemptUnknown
+		order.LatestAttempt.ErrorMessage = "provider initiation in progress"
+		return nil, "Payment confirmation is pending. Check this order before trying again."
+	}
+	order.LatestAttempt.Status = orders.AttemptUnknown
 	stkResp, stkErr := paymentProv.InitiateSTK(ctx, provider.STKInitiateRequest{
 		OrderID:   order.ID,
 		AttemptID: order.LatestAttempt.ID,
