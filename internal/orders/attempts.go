@@ -304,7 +304,16 @@ func (s *Store) ClaimPaymentAttempt(ctx context.Context, attemptID string) (bool
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE public.payment_attempt
 		SET status = $1, error_message = 'provider initiation in progress', updated_at = now()
-		WHERE id = $2 AND status = $3
+		WHERE id = $2
+		  AND (
+			status = $3
+			OR (
+				status = $1
+				AND error_message = 'provider initiation in progress'
+				AND provider_transaction_id IS NULL
+				AND updated_at < now() - interval '30 seconds'
+			)
+		  )
 	`, AttemptUnknown, attemptID, AttemptCreated)
 	if err != nil {
 		return false, fmt.Errorf("failed to claim payment attempt: %w", err)
