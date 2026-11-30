@@ -28,7 +28,7 @@ func Layout(title string, pageScript string, products []catalog.Product, childre
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><meta name=\"api-base-url\" content=\"\"><link rel=\"manifest\" href=\"/manifest.json\"><meta name=\"theme-color\" content=\"#14110d\"><link rel=\"apple-touch-icon\" href=\"/static/icons/icon-192.png\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><title>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"><meta name=\"api-base-url\" content=\"\"><link rel=\"manifest\" href=\"/manifest.json\"><meta name=\"theme-color\" content=\"#0e0c0a\"><link rel=\"apple-touch-icon\" href=\"/static/icons/icon-192.png\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><title>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
