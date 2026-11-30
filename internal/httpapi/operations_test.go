@@ -599,9 +599,10 @@ func TestCounterOrderConcurrentClaimPreventsDuplicateSTK(t *testing.T) {
 	}
 }
 
-func TestCounterOrderReplayReclaimsExpiredClaimLease(t *testing.T) {
+func TestCounterOrderReplayDoesNotResendUnknownAttempt(t *testing.T) {
 	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
-	updatedStatus := ""
+	claimCalled := false
+	updateCalled := false
 	mock := &mockOrderService{
 		beginIdempFn: func(_ context.Context, key, callerScope, operation, requestHash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
 			return &orders.IdempotencyRecord{
@@ -633,10 +634,11 @@ func TestCounterOrderReplayReclaimsExpiredClaimLease(t *testing.T) {
 			}, nil
 		},
 		claimAttemptFn: func(_ context.Context, _ string) (bool, error) {
+			claimCalled = true
 			return true, nil
 		},
-		updateAttemptFn: func(_ context.Context, _ string, status, _, _, _ string) error {
-			updatedStatus = status
+		updateAttemptFn: func(_ context.Context, _ string, _ string, _, _, _ string) error {
+			updateCalled = true
 			return nil
 		},
 	}
@@ -646,21 +648,21 @@ func TestCounterOrderReplayReclaimsExpiredClaimLease(t *testing.T) {
 	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
 	r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
 	authorizeStaff(r, cookie, csrf)
-	r.Header.Set("Idempotency-Key", "counter-lease-key")
+	r.Header.Set("Idempotency-Key", "counter-unknown-key")
 	w := httptest.NewRecorder()
 	a.server.Handler.ServeHTTP(w, r)
 
 	if w.Code != http.StatusCreated {
 		t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
 	}
-	if updatedStatus != orders.AttemptAccepted {
-		t.Fatalf("expected reclaimed lease to reach %s, got %q", orders.AttemptAccepted, updatedStatus)
+	if claimCalled || updateCalled {
+		t.Fatal("expected unknown attempt never to be reclaimed or resent")
 	}
 	var resp map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp["stkPush"] == nil {
-		t.Fatalf("expected resumed stkPush after reclaiming expired claim lease, got nil: %s", w.Body.String())
+	if resp["stkPush"] != nil {
+		t.Fatalf("expected nil stkPush for ambiguous unknown attempt, got %v", resp["stkPush"])
 	}
 }
