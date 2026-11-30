@@ -67,6 +67,8 @@ const exception = {
         "usr-employee": "employee",
         "usr-customer": "customer",
       };
+      let counterSubmitted = false;
+      let counterPaymentStatus = { paymentStatus: "PAID", fulfillmentStatus: "fulfilled" };
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/api/**", async (route) => {
         const request = route.request(),
@@ -91,6 +93,20 @@ const exception = {
                   csrf_token: "csrf-test",
                 },
           });
+        if (endpoint === "/api/catalog")
+          return route.fulfill({
+            json: {
+              products: [{
+                id: "prod-arabian-wood",
+                name: "Arabian Wood",
+                priceKes: counterSubmitted ? 3000 : 2500,
+                stock: counterSubmitted ? 1 : 3,
+                size: "50ml",
+              }],
+            },
+          });
+          if (endpoint === "/api/orders/counter-test/payment-status")
+            return route.fulfill({ json: counterPaymentStatus });
         if (request.method() === "POST") {
           writes.push({
             endpoint,
@@ -111,6 +127,29 @@ const exception = {
             "csrf-test",
             endpoint + " omitted CSRF",
           );
+          if (endpoint === "/api/operations/counter-order") {
+            assert.ok(request.headers()["idempotency-key"], "Missing idempotency key");
+            counterSubmitted = true;
+            return route.fulfill({
+              status: 201,
+              json: {
+                order: {
+                  id: "counter-test",
+                  channel: "counter",
+                  totalKes: 5000,
+                  items: [{
+                    productName: "Arabian Wood",
+                    productSize: "50ml",
+                    qty: 2,
+                    unitPriceKes: 2500,
+                    subtotalKes: 5000,
+                  }],
+                },
+                quote_required: false,
+                stkPush: {},
+              },
+            });
+          }
           if (endpoint.endsWith("/delivery-quote")) {
             offered = {
               status: "pending",
@@ -189,6 +228,8 @@ const exception = {
               orders: [{ ...order, delivery_quote: offered }],
               total: 26,
               pending_dispatch: 1,
+              counter_sales: counterSubmitted ? 1 : 0,
+              counter_revenue_kes: counterSubmitted ? 5000 : 0,
             },
           });
         if (endpoint === "/api/operations/inventory")
@@ -320,6 +361,43 @@ const exception = {
           await page.locator('[data-section="inventory"]').isVisible(),
           canManage,
         );
+        if (role === "employee") {
+          await page.goto(base + "/admin/counter");
+          await page.getByRole("button", { name: "Add to sale" }).click();
+          await page.getByRole("button", { name: "Increase Arabian Wood quantity" }).click();
+          assert.match(await page.locator("#counterTotal").textContent(), /5,000/);
+          await page.locator("#counterCheckoutForm input[name=phone]").fill("0712345678");
+          await page.locator("#counterPay").evaluate(button => {
+            button.click();
+            if (!button.disabled) throw new Error("Checkout button was not disabled");
+            button.click();
+          });
+          await page.waitForSelector("#counterPaymentState[data-kind=success]");
+          assert.match(await page.locator("#counterPaymentState").textContent(), /Sale collected successfully/);
+          assert.equal(writes.filter(w => w.endpoint === "/api/operations/counter-order").length, 1);
+          await page.locator("#counterNewSale").click();
+          counterSubmitted = false;
+          counterPaymentStatus = { paymentStatus: "PENDING", latestAttempt: { status: "failed" } };
+          await page.reload();
+          await page.getByRole("button", { name: "Add to sale" }).click();
+          await page.getByRole("button", { name: "Increase Arabian Wood quantity" }).click();
+          await page.locator("#counterCheckoutForm input[name=phone]").fill("0712345678");
+          await page.locator("#counterPay").click();
+          await page.waitForSelector("#counterRetry:visible");
+          await page.reload();
+          await page.waitForSelector("#counterRetry:visible");
+          assert.match(await page.locator("#counterTotal").textContent(), /5,000/);
+          assert.match(await page.locator("#counterCartItems").textContent(), /× 2/);
+          counterPaymentStatus = { paymentStatus: "EXPIRED" };
+          await page.waitForSelector("#counterRetry", { state: "hidden" });
+          assert.equal(await page.locator("#counterRetry").isVisible(), false);
+          assert.equal(await page.locator("#counterNewSale").isVisible(), true);
+          await page.locator("#counterNewSale").click();
+          await page.goto(base + "/admin");
+          await page.waitForSelector("#ordersRows button");
+          assert.equal(await page.locator("#metricCounterSales").textContent(), "1");
+          assert.match(await page.locator("#metricCounterRevenue").textContent(), /5,000/);
+        }
         if (canManage) {
           await page.goto(base + "/admin/inventory");
           await page.waitForSelector("#inventoryRows tr");

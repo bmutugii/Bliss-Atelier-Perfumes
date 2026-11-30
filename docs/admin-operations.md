@@ -128,10 +128,12 @@ server binds `authorizedBy` to the session and retains the R17 stock, amount,
 receipt and accepted-quote checks. The immutable payment ledger shows settlements
 and corrections. No operator identity is taken from browser input.
 
-The staged-sale metric counts existing device-local `shopSales` records. These
-are drafts for the trusted stock CLI, not confirmed server sales or a new public
-stock mutation interface. No write is sent to the previously missing
-`/api/stock/apply` endpoint.
+The completed counter sales (`metricCounterSales`) and counter revenue
+(`metricCounterRevenue`) metrics read `counter_sales` and `counter_revenue_kes`
+from the server operations summary (`GET /api/operations`). Counter orders are
+created server-side via `POST /api/operations/counter-order` with atomic stock
+reservation and M-Pesa STK initiation; no browser-local `shopSales` draft list
+or `/api/stock/apply` write is used.
 
 ## Offline protection
 

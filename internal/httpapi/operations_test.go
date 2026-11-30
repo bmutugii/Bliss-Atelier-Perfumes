@@ -14,6 +14,7 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/delivery"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/operations"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 )
 
 func staffFixture(t *testing.T, role string) (*auth.Service, *testAuthStore, *http.Cookie, string) {
@@ -170,6 +171,61 @@ func TestOperationalSessionBoundaries(t *testing.T) {
 			}
 			if w := call("GET", "/api/operations/orders", "", false); w.Code != 401 {
 				t.Fatalf("revoked session status %d", w.Code)
+			}
+		})
+	}
+}
+
+func TestCounterOrderStaffBindingAndPolicy(t *testing.T) {
+	for _, role := range []string{auth.RoleOwner, auth.RoleEmployee, auth.RoleCustomer} {
+		t.Run(role, func(t *testing.T) {
+			service, _, cookie, csrf := staffFixture(t, role)
+			var captured orders.CreateOrderRequest
+			orderStore := &mockOrderService{createFn: func(_ context.Context, req orders.CreateOrderRequest) (*orders.Order, error) {
+				captured = req
+				return &orders.Order{
+					ID:                "counter-order",
+					Channel:           req.Channel,
+					CustomerName:      req.Customer.Name,
+					CustomerPhone:     req.Customer.Phone,
+					DeliveryOption:    req.Customer.Delivery,
+					PaymentMethod:     req.Customer.Payment,
+					PaymentStatus:     orders.PaymentPending,
+					FulfillmentStatus: orders.FulfillmentUnfulfilled,
+					TotalKes:          2500,
+					LatestAttempt:     &orders.PaymentAttempt{ID: "counter-attempt", Status: orders.AttemptCreated},
+				}, nil
+			}}
+			a := New(":0", time.Second, nil, service, orderStore)
+			body := `{"customer":{"phone":"0712345678","name":"","delivery":"delivery","payment":"on_delivery"},"items":[{"id":"p1","qty":1}]}`
+
+			r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+			authorizeStaff(r, cookie, csrf)
+			r.Header.Set("Idempotency-Key", "counter-key")
+			w := httptest.NewRecorder()
+			a.server.Handler.ServeHTTP(w, r)
+			if role == auth.RoleCustomer {
+				if w.Code != http.StatusForbidden {
+					t.Fatalf("customer status %d: %s", w.Code, w.Body.String())
+				}
+				return
+			}
+			if w.Code != http.StatusCreated {
+				t.Fatalf("staff status %d: %s", w.Code, w.Body.String())
+			}
+			if captured.Channel != "counter" || captured.AssignedEmployeeID != "usr_staff-"+role || captured.UserID != "" {
+				t.Fatalf("identity binding failed: %+v", captured)
+			}
+			if captured.Customer.Name != "Walk-in customer" || captured.Customer.Delivery != "showroom_pickup" || captured.Customer.Payment != "pay_now" || captured.Customer.Location != "Bliss Atelier showroom" {
+				t.Fatalf("counter policy was not enforced: %+v", captured.Customer)
+			}
+
+			missingKey := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+			authorizeStaff(missingKey, cookie, csrf)
+			missingKeyResult := httptest.NewRecorder()
+			a.server.Handler.ServeHTTP(missingKeyResult, missingKey)
+			if missingKeyResult.Code != http.StatusBadRequest {
+				t.Fatalf("missing idempotency key status %d", missingKeyResult.Code)
 			}
 		})
 	}
@@ -344,5 +400,269 @@ func TestOperationsRestockEndpoint(t *testing.T) {
 	api.server.Handler.ServeHTTP(rr5, req5)
 	if rr5.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden for invalid CSRF token, got %d", rr5.Code)
+	}
+}
+
+func TestCounterOrderIdempotentReplay(t *testing.T) {
+	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
+	var record *orders.IdempotencyRecord
+	created := 0
+
+	mock := &mockOrderService{
+		beginIdempFn: func(_ context.Context, key, scope, operation, hash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
+			if record != nil {
+				if record.RequestHash != hash {
+					return nil, false, orders.ErrIdempotencyConflict
+				}
+				return record, true, nil
+			}
+			record = &orders.IdempotencyRecord{
+				Key:         key,
+				CallerScope: scope,
+				Operation:   operation,
+				RequestHash: hash,
+				Status:      orders.IdempotencyInProgress,
+			}
+			return record, false, nil
+		},
+		completeIdempFn: func(_ context.Context, key, scope, operation string, code int, headers map[string]string, body, resource string) error {
+			record.Status = orders.IdempotencyCompleted
+			record.StatusCode = code
+			record.ResponseBody = body
+			record.ResourceID = resource
+			return nil
+		},
+		createFn: func(_ context.Context, req orders.CreateOrderRequest) (*orders.Order, error) {
+			created++
+			return &orders.Order{
+				ID:            "counter-replay",
+				Channel:       req.Channel,
+				CustomerPhone: req.Customer.Phone,
+				TotalKes:      2500,
+			}, nil
+		},
+	}
+
+	a := New(":0", time.Second, nil, service, mock)
+	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
+
+	for i := 0; i < 2; i++ {
+		r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+		authorizeStaff(r, cookie, csrf)
+		r.Header.Set("Idempotency-Key", "counter-replay-key")
+		w := httptest.NewRecorder()
+		a.server.Handler.ServeHTTP(w, r)
+
+		if w.Code != http.StatusCreated {
+			t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+		}
+		if i == 1 && w.Header().Get("X-Idempotent-Replay") != "true" {
+			t.Fatal("expected idempotent replay")
+		}
+	}
+
+	if created != 1 {
+		t.Fatalf("expected one order, got %d", created)
+	}
+}
+
+func TestCounterOrderIdempotentReplayResumesUninitiatedSTK(t *testing.T) {
+	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
+	updatedStatus := ""
+	completedBody := ""
+	mock := &mockOrderService{
+		beginIdempFn: func(_ context.Context, key, callerScope, operation, requestHash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
+			return &orders.IdempotencyRecord{
+				Key:          key,
+				CallerScope:  callerScope,
+				Operation:    operation,
+				RequestHash:  requestHash,
+				Status:       orders.IdempotencyCompleted,
+				StatusCode:   http.StatusCreated,
+				ResponseBody: `{"order":{"id":"ord-c1"},"quote_required":false,"stkPush":null}`,
+				ResourceID:   "ord-c1",
+			}, true, nil
+		},
+		getFn: func(_ context.Context, orderID string) (*orders.Order, error) {
+			return &orders.Order{
+				ID:             orderID,
+				Channel:        "counter",
+				CustomerPhone:  "254712345678",
+				DeliveryOption: "showroom_pickup",
+				PaymentMethod:  "pay_now",
+				PaymentStatus:  orders.PaymentPending,
+				TotalKes:       2500,
+				LatestAttempt:  &orders.PaymentAttempt{ID: "att-c1", OrderID: orderID, Status: orders.AttemptCreated},
+			}, nil
+		},
+		updateAttemptFn: func(_ context.Context, _ string, status, _, _, _ string) error {
+			updatedStatus = status
+			return nil
+		},
+		completeIdempFn: func(_ context.Context, _, _, _ string, _ int, _ map[string]string, responseBody, _ string) error {
+			completedBody = responseBody
+			return nil
+		},
+	}
+
+	fakeProv := provider.NewFakeAdapter(provider.ModeAccept)
+	a := New(":0", time.Second, nil, service, mock, fakeProv)
+	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
+	r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+	authorizeStaff(r, cookie, csrf)
+	r.Header.Set("Idempotency-Key", "counter-crash-key")
+	w := httptest.NewRecorder()
+	a.server.Handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+	}
+	if w.Header().Get("X-Idempotent-Replay") != "true" {
+		t.Fatal("expected X-Idempotent-Replay header")
+	}
+	if updatedStatus != orders.AttemptAccepted {
+		t.Fatalf("expected attempt status %s, got %q", orders.AttemptAccepted, updatedStatus)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["stkPush"] == nil {
+		t.Fatalf("expected resumed stkPush payload, got nil: %s", w.Body.String())
+	}
+	if completedBody == "" || !strings.Contains(completedBody, `"checkoutRequestId"`) {
+		t.Fatalf("expected CompleteIdempotent to store resumed stkPush, got %q", completedBody)
+	}
+}
+
+func TestCounterOrderConcurrentClaimPreventsDuplicateSTK(t *testing.T) {
+	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
+	updateCalled := false
+	mock := &mockOrderService{
+		beginIdempFn: func(_ context.Context, key, callerScope, operation, requestHash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
+			return &orders.IdempotencyRecord{
+				Key:          key,
+				CallerScope:  callerScope,
+				Operation:    operation,
+				RequestHash:  requestHash,
+				Status:       orders.IdempotencyCompleted,
+				StatusCode:   http.StatusCreated,
+				ResponseBody: `{"order":{"id":"ord-c2"},"quote_required":false,"stkPush":null}`,
+				ResourceID:   "ord-c2",
+			}, true, nil
+		},
+		getFn: func(_ context.Context, orderID string) (*orders.Order, error) {
+			return &orders.Order{
+				ID:             orderID,
+				Channel:        "counter",
+				CustomerPhone:  "254712345678",
+				DeliveryOption: "showroom_pickup",
+				PaymentMethod:  "pay_now",
+				PaymentStatus:  orders.PaymentPending,
+				TotalKes:       2500,
+				LatestAttempt:  &orders.PaymentAttempt{ID: "att-c2", OrderID: orderID, Status: orders.AttemptCreated},
+			}, nil
+		},
+		claimAttemptFn: func(_ context.Context, _ string) (bool, error) {
+			return false, nil
+		},
+		updateAttemptFn: func(_ context.Context, _ string, _, _, _, _ string) error {
+			updateCalled = true
+			return nil
+		},
+	}
+
+	fakeProv := provider.NewFakeAdapter(provider.ModeAccept)
+	a := New(":0", time.Second, nil, service, mock, fakeProv)
+	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
+	r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+	authorizeStaff(r, cookie, csrf)
+	r.Header.Set("Idempotency-Key", "counter-race-key")
+	w := httptest.NewRecorder()
+	a.server.Handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+	}
+	if updateCalled {
+		t.Fatal("expected InitiateSTK and UpdatePaymentAttempt not to run when claim fails")
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["stkPush"] != nil {
+		t.Fatalf("expected nil stkPush when attempt already claimed, got %v", resp["stkPush"])
+	}
+	if resp["warning"] == nil || resp["warning"] == "" {
+		t.Fatalf("expected pending confirmation warning, got %v", resp["warning"])
+	}
+}
+
+func TestCounterOrderReplayDoesNotResendUnknownAttempt(t *testing.T) {
+	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
+	claimCalled := false
+	updateCalled := false
+	mock := &mockOrderService{
+		beginIdempFn: func(_ context.Context, key, callerScope, operation, requestHash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
+			return &orders.IdempotencyRecord{
+				Key:          key,
+				CallerScope:  callerScope,
+				Operation:    operation,
+				RequestHash:  requestHash,
+				Status:       orders.IdempotencyCompleted,
+				StatusCode:   http.StatusCreated,
+				ResponseBody: `{"order":{"id":"ord-c3"},"quote_required":false,"stkPush":null}`,
+				ResourceID:   "ord-c3",
+			}, true, nil
+		},
+		getFn: func(_ context.Context, orderID string) (*orders.Order, error) {
+			return &orders.Order{
+				ID:             orderID,
+				Channel:        "counter",
+				CustomerPhone:  "254712345678",
+				DeliveryOption: "showroom_pickup",
+				PaymentMethod:  "pay_now",
+				PaymentStatus:  orders.PaymentPending,
+				TotalKes:       2500,
+				LatestAttempt: &orders.PaymentAttempt{
+					ID:           "att-c3",
+					OrderID:      orderID,
+					Status:       orders.AttemptUnknown,
+					ErrorMessage: "provider initiation in progress",
+				},
+			}, nil
+		},
+		claimAttemptFn: func(_ context.Context, _ string) (bool, error) {
+			claimCalled = true
+			return true, nil
+		},
+		updateAttemptFn: func(_ context.Context, _ string, _ string, _, _, _ string) error {
+			updateCalled = true
+			return nil
+		},
+	}
+
+	fakeProv := provider.NewFakeAdapter(provider.ModeAccept)
+	a := New(":0", time.Second, nil, service, mock, fakeProv)
+	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
+	r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+	authorizeStaff(r, cookie, csrf)
+	r.Header.Set("Idempotency-Key", "counter-unknown-key")
+	w := httptest.NewRecorder()
+	a.server.Handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+	}
+	if claimCalled || updateCalled {
+		t.Fatal("expected unknown attempt never to be reclaimed or resent")
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["stkPush"] != nil {
+		t.Fatalf("expected nil stkPush for ambiguous unknown attempt, got %v", resp["stkPush"])
 	}
 }
