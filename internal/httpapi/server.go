@@ -502,7 +502,11 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 							attempt, _ = orderStore.GetLatestPaymentAttempt(ctx, existingOrder.ID)
 							existingOrder.LatestAttempt = attempt
 						}
-						if attempt != nil && attempt.Status == orders.AttemptCreated {
+						isUnsubmittedClaim := attempt != nil &&
+							attempt.Status == orders.AttemptUnknown &&
+							attempt.ErrorMessage == "provider initiation in progress" &&
+							attempt.ProviderTransactionID == ""
+						if attempt != nil && (attempt.Status == orders.AttemptCreated || isUnsubmittedClaim) {
 							stkPushData, orderWarning := initiatePickupSTK(ctx, orderStore, paymentProv, existingOrder)
 							resumedBody := map[string]any{
 								"order":          existingOrder,
