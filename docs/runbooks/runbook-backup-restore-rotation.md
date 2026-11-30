@@ -17,6 +17,18 @@
 - **Target RPO:** 24 hours (daily scheduled dump), paired with post-backup provider payment reconciliation for transactions settled after the last dump.
 - **Target RTO:** ≤ 30 minutes for isolated DB/config/asset restore, retention re-application, and post-backup reconciliation.
 
+### Scheduling Daily 24-Hour Backups
+
+Register the daily 24-hour Task Scheduler job on Windows hosts:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-BackupSchedule.ps1 `
+  -Install -At 02:00 -ComposeFile compose.staging.yaml -ProjectName bliss-staging `
+  -BackupRoot <off-volume-dir> -PassphraseFile <path-to-backup-passphrase>
+```
+
+On Linux hosts, configure a matching daily `02:00 UTC` cron or `systemd` timer invoking `pwsh -NoProfile -File /opt/bliss/scripts/Backup-BlissRecovery.ps1 ...`. Note that unattended production 24-hour RPO enforcement remains blocked until a cloud VM and off-site object storage are provisioned.
+
 ### Running an Off-Volume Encrypted Backup
 
 ```powershell
@@ -52,7 +64,7 @@ The script removes all unencrypted `.dump` and `.tar.gz` intermediates before ex
    - In normal runtime operation, `cmd/worker` executes `ApplyRetentionPolicy` on startup and every hour (`retention_sweep_completed`). `devstack apply-retention` also runs automatically during `Restore-BlissRecovery.ps1`.
    - Scrubs `Order` (`customerName`, `customerPhone`, `deliveryLocation`, `notes`), `payment_attempt.phone`, and resolved/dismissed `payment_exception.customer_phone` to `[redacted]` / `NULL` on completed/expired/cancelled orders older than **90 days**, excluding orders with open `payment_exception`, active `exchange_request`, or unresolved `payment_attempt` rows.
    - Financial facts (`totalKes`, `order_item`, `MpesaTransaction`, `payment_audit_ledger`, `stock_entry`) are preserved for **7 years**.
-   - `admin_audit_log` rows older than **12 months** and expired `idempotency_key` rows (`> 7 days` past expiry) are purged.
+   - `admin_audit_log` rows for non-financial security/admin resources older than **12 months** and expired `idempotency_key` rows (`> 7 days` past expiry) are purged; financial-supporting `admin_audit_log` rows (`order`, `payment`, `payment_exception`, `payment_audit_ledger`, `exchange_request`, `catalog_product`, `stock_control`, `stock_batch`) are preserved for **7 years**.
 
 3. **Reconcile post-backup payments against provider evidence:**
    - Query NCBA / Daraja settlement statements or `QuerySTK` / `QueryReceipt` for the window `[manifest.snapshot_at_utc, restore_time_utc]`.
