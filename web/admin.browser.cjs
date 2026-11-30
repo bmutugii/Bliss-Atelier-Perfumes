@@ -389,8 +389,9 @@ const exception = {
           assert.match(await page.locator("#counterTotal").textContent(), /5,000/);
           assert.match(await page.locator("#counterCartItems").textContent(), /× 2/);
           counterPaymentStatus = { paymentStatus: "EXPIRED" };
-          await page.waitForSelector("#counterNewSale:visible");
+          await page.waitForSelector("#counterRetry", { state: "hidden" });
           assert.equal(await page.locator("#counterRetry").isVisible(), false);
+          assert.equal(await page.locator("#counterNewSale").isVisible(), true);
           await page.locator("#counterNewSale").click();
           await page.goto(base + "/admin");
           await page.waitForSelector("#ordersRows button");
