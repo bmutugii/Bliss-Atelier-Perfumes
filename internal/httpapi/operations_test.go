@@ -598,3 +598,69 @@ func TestCounterOrderConcurrentClaimPreventsDuplicateSTK(t *testing.T) {
 		t.Fatalf("expected pending confirmation warning, got %v", resp["warning"])
 	}
 }
+
+func TestCounterOrderReplayReclaimsExpiredClaimLease(t *testing.T) {
+	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
+	updatedStatus := ""
+	mock := &mockOrderService{
+		beginIdempFn: func(_ context.Context, key, callerScope, operation, requestHash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
+			return &orders.IdempotencyRecord{
+				Key:          key,
+				CallerScope:  callerScope,
+				Operation:    operation,
+				RequestHash:  requestHash,
+				Status:       orders.IdempotencyCompleted,
+				StatusCode:   http.StatusCreated,
+				ResponseBody: `{"order":{"id":"ord-c3"},"quote_required":false,"stkPush":null}`,
+				ResourceID:   "ord-c3",
+			}, true, nil
+		},
+		getFn: func(_ context.Context, orderID string) (*orders.Order, error) {
+			return &orders.Order{
+				ID:             orderID,
+				Channel:        "counter",
+				CustomerPhone:  "254712345678",
+				DeliveryOption: "showroom_pickup",
+				PaymentMethod:  "pay_now",
+				PaymentStatus:  orders.PaymentPending,
+				TotalKes:       2500,
+				LatestAttempt: &orders.PaymentAttempt{
+					ID:           "att-c3",
+					OrderID:      orderID,
+					Status:       orders.AttemptUnknown,
+					ErrorMessage: "provider initiation in progress",
+				},
+			}, nil
+		},
+		claimAttemptFn: func(_ context.Context, _ string) (bool, error) {
+			return true, nil
+		},
+		updateAttemptFn: func(_ context.Context, _ string, status, _, _, _ string) error {
+			updatedStatus = status
+			return nil
+		},
+	}
+
+	fakeProv := provider.NewFakeAdapter(provider.ModeAccept)
+	a := New(":0", time.Second, nil, service, mock, fakeProv)
+	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
+	r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+	authorizeStaff(r, cookie, csrf)
+	r.Header.Set("Idempotency-Key", "counter-lease-key")
+	w := httptest.NewRecorder()
+	a.server.Handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+	}
+	if updatedStatus != orders.AttemptAccepted {
+		t.Fatalf("expected reclaimed lease to reach %s, got %q", orders.AttemptAccepted, updatedStatus)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["stkPush"] == nil {
+		t.Fatalf("expected resumed stkPush after reclaiming expired claim lease, got nil: %s", w.Body.String())
+	}
+}
