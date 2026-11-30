@@ -123,12 +123,14 @@
     if (!response.ok) {
       if (response.status === 502 || response.status === 504)
         connection.dropped();
-      throw new Error(
+      const err = new Error(
         data.error ||
         (response.status === 403
           ? "Your role does not permit this action. Refresh your session if your permissions changed."
           : `Request failed (${response.status}). Your draft is retained.`),
       );
+      err.status = response.status;
+      throw err;
     }
     return data;
   }
@@ -255,6 +257,7 @@
           const current = counterCart.get(product.id) || 0;
           if (current >= product.stock) return;
           counterCart.set(product.id, current + 1);
+          clearCounterCreateKey();
           renderCounterCart();
         },
       );
@@ -292,18 +295,21 @@
       const minus = action("−", () => {
         if (quantity <= 1) counterCart.delete(id);
         else counterCart.set(id, quantity - 1);
+        clearCounterCreateKey();
         renderCounterCart();
       });
       minus.setAttribute("aria-label", `Reduce ${product.name} quantity`);
       const count = el("span", quantity);
       const plus = action("+", () => {
         if (quantity < product.stock) counterCart.set(id, quantity + 1);
+        clearCounterCreateKey();
         renderCounterCart();
       });
       plus.setAttribute("aria-label", `Increase ${product.name} quantity`);
       plus.disabled = quantity >= product.stock || Boolean(counterOrder);
       const remove = action("Remove", () => {
         counterCart.delete(id);
+        clearCounterCreateKey();
         renderCounterCart();
       });
       minus.disabled = Boolean(counterOrder);
@@ -316,6 +322,9 @@
     if (!counterCart.size) root.append(el("p", "Choose a fragrance to begin."));
     $("counterTotal").textContent = money(total);
     guard();
+  }
+  function clearCounterCreateKey() {
+    sessionStorage.removeItem("bliss.counter.create.key");
   }
   function counterState(text, kind = "waiting") {
     const node = $("counterPaymentState");
@@ -968,6 +977,7 @@
     loadExceptions().catch((error) => message(error.message));
   });
   $("counterSearch").addEventListener("input", renderCounterProducts);
+  $("counterCheckoutForm").addEventListener("input", clearCounterCreateKey);
   $("counterCheckoutForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy || connection.offline || !counterCart.size || counterOrder) return;
@@ -1003,6 +1013,9 @@
       $("counterRetry").hidden = true;
       pollCounterPayment();
     } catch (error) {
+      if (error.status === 400 || error.status === 409 || error.status === 422) {
+        clearCounterCreateKey();
+      }
       counterState(error.message, "error");
     } finally {
       busy = false;
@@ -1033,6 +1046,9 @@
         result.warning ? "error" : "waiting",
       );
     } catch (error) {
+      if (error.status === 400 || error.status === 409 || error.status === 422) {
+        clearCounterCreateKey();
+      }
       counterState(error.message, "error");
     } finally {
       busy = false;
@@ -1045,6 +1061,7 @@
     counterOrder = null;
     counterCart.clear();
     $("counterCheckoutForm").reset();
+    clearCounterCreateKey();
     sessionStorage.removeItem("bliss.counter.order");
     $("counterNewSale").hidden = true;
     $("counterRetry").hidden = true;
