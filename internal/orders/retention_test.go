@@ -81,8 +81,8 @@ func TestApplyRetentionPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Insert one expired (>365d) and one recent admin_audit_log row.
-	if _, err := pool.Exec(ctx, `INSERT INTO public.admin_audit_log (id, user_id, actor_role, action, resource, resource_id, ip_address, metadata, created_at) VALUES ('aud-old', NULL, 'owner', 'test_old', 'order', $1, '127.0.0.1', '{}'::jsonb, $2), ('aud-new', NULL, 'owner', 'test_new', 'order', $1, '127.0.0.1', '{}'::jsonb, $3)`, oldOrder.ID, now.Add(-370*24*time.Hour), now.Add(-5*24*time.Hour)); err != nil {
+	// Insert one expired (>365d) non-financial audit log, one >365d financial-supporting audit log, and one recent row.
+	if _, err := pool.Exec(ctx, `INSERT INTO public.admin_audit_log (id, user_id, actor_role, action, resource, resource_id, ip_address, metadata, created_at) VALUES ('aud-old-sec', NULL, 'owner', 'test_old_sec', 'session', 'ses-1', '127.0.0.1', '{}'::jsonb, $2), ('aud-old-fin', NULL, 'owner', 'resolve_payment_exception', 'payment_exception', $1, '127.0.0.1', '{}'::jsonb, $2), ('aud-new-sec', NULL, 'owner', 'test_new', 'session', 'ses-2', '127.0.0.1', '{}'::jsonb, $3)`, oldOrder.ID, now.Add(-370*24*time.Hour), now.Add(-5*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,9 +137,13 @@ func TestApplyRetentionPolicy(t *testing.T) {
 		}
 	}
 
-	// Verify aud-new survived.
+	// Verify aud-old-fin (7y financial audit) and aud-new-sec survived, while aud-old-sec was purged.
 	var auditCount int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.admin_audit_log`).Scan(&auditCount); err != nil || auditCount != 1 {
-		t.Fatalf("expected 1 surviving audit log, got %d (%v)", auditCount, err)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM public.admin_audit_log`).Scan(&auditCount); err != nil || auditCount != 2 {
+		t.Fatalf("expected 2 surviving audit logs (financial + recent), got %d (%v)", auditCount, err)
+	}
+	var finExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM public.admin_audit_log WHERE id = 'aud-old-fin')`).Scan(&finExists); err != nil || !finExists {
+		t.Fatalf("expected financial-supporting admin_audit_log aud-old-fin to be preserved for 7 years (%v)", err)
 	}
 }
