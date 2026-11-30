@@ -316,8 +316,11 @@ ALTER ROLE bliss_catalog WITH PASSWORD '$newCatalogPw';
         $ErrorActionPreference = 'Continue'
         docker exec $cronContainer bash /repo/scripts/install-backup-schedule.sh --install --mode cron --cron-layout busybox --cron-file /etc/crontabs/blissbackup --user root --at 02:00 --project-name $dstProject --backup-root /backups --passphrase-file /etc/bliss-backup.key --repo-root /repo 2>&1 | Out-Null
         $rootExit = $LASTEXITCODE
+        docker exec $cronContainer bash /repo/scripts/install-backup-schedule.sh --install --mode systemd --user blissbackup --at 02:00 --project-name $dstProject --backup-root /backups --passphrase-file /etc/bliss-backup.key --repo-root /repo 2>&1 | Out-Null
+        $systemdExit = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         if ($rootExit -eq 0) { throw 'install-backup-schedule.sh accepted root user' }
+        if ($systemdExit -eq 0) { throw 'install-backup-schedule.sh --mode systemd succeeded without systemctl' }
 
         $nowUtc = (Get-Date).ToUniversalTime()
         $nextUtc = if ($nowUtc.Second -gt 40) { $nowUtc.AddMinutes(2) } else { $nowUtc.AddMinutes(1) }
