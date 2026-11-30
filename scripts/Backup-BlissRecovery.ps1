@@ -95,7 +95,12 @@ $snapTag = "bliss_snap_$suffix"
 $snapJob = $null
 
 try {
-    $cid = (Invoke-Compose -ComposeArgs @('ps', '-q', $DbService)).Trim()
+    if ($ProjectName) {
+        $cid = (& docker ps -q --filter "label=com.docker.compose.project=$ProjectName" --filter "label=com.docker.compose.service=$DbService" | Select-Object -First 1)
+        if ($cid) { $cid = $cid.Trim() }
+    } else {
+        $cid = (Invoke-Compose -ComposeArgs @('ps', '-q', $DbService)).Trim()
+    }
     if (-not $cid) { throw "Could not resolve container ID for $DbService" }
 
     # 1. Export a consistent PostgreSQL REPEATABLE READ snapshot and capture its timestamp + baseline counts from that exact snapshot
