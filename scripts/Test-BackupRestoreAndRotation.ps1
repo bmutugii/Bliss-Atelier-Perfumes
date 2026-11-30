@@ -136,7 +136,8 @@ VALUES (gen_random_uuid(), '$idAged', 'DUPLICATE_RECEIPT', 'mpesa', '25473344556
 INSERT INTO public.payment_exception (id, order_id, exception_type, provider, customer_phone, expected_amount_kes, status, created_at, updated_at)
 VALUES (gen_random_uuid(), '$idAgedExc', 'AMOUNT_MISMATCH', 'mpesa', '254744556677', $totalA, 'open', now() - interval '95 days', now() - interval '95 days');
 INSERT INTO public.admin_audit_log (id, user_id, actor_role, action, resource, resource_id, ip_address, metadata, created_at)
-VALUES ('aud-r27-old', NULL, 'owner', 'old_action', 'order', '$idA', '127.0.0.1', '{}'::jsonb, now() - interval '370 days');
+VALUES ('aud-r27-old', NULL, 'owner', 'old_sec_action', 'session', 'ses-r27', '127.0.0.1', '{}'::jsonb, now() - interval '370 days'),
+       ('aud-r27-old-fin', NULL, 'owner', 'resolve_payment_exception', 'payment_exception', '$idAgedExc', '127.0.0.1', '{}'::jsonb, now() - interval '370 days');
 "@ | docker compose -f compose.staging.yaml -p $srcProject exec -T db psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Failed to seed pre-backup state' }
 
@@ -170,6 +171,20 @@ VALUES ('aud-r27-old', NULL, 'owner', 'old_action', 'order', '$idA', '127.0.0.1'
             if ($_.Exception.Message -match 'HMAC-SHA256') { $hmacRejected = $true }
         }
         if (-not $hmacRejected) { throw 'Tampered backup archive was not rejected by HMAC-SHA256 verification' }
+
+        # Negative control 2: restore valid ciphertext, tamper only snapshot_at_utc in manifest.json
+        Copy-Item -LiteralPath (Join-Path $backupDir 'bundle.tar.gz.enc') -Destination $tamperEnc -Force
+        Copy-Item -LiteralPath (Join-Path $backupDir 'manifest.json') -Destination $tamperManifestPath -Force
+        $tamperMeta = Get-Content -LiteralPath $tamperManifestPath -Raw | ConvertFrom-Json
+        $tamperMeta.snapshot_at_utc = '2026-01-01T00:00:00.000000Z'
+        [IO.File]::WriteAllText($tamperManifestPath, ($tamperMeta | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+        $metaRejected = $false
+        try {
+            & (Join-Path $PSScriptRoot 'Restore-BlissRecovery.ps1') -BackupDir $tamperDir -PassphraseFile $keyFile -ComposeFile 'compose.staging.yaml' -ProjectName $dstProject | Out-Null
+        } catch {
+            if ($_.Exception.Message -match 'HMAC-SHA256') { $metaRejected = $true }
+        }
+        if (-not $metaRejected) { throw 'Tampered manifest metadata was not rejected by HMAC-SHA256 verification' }
     } finally {
         Remove-Item -LiteralPath $tamperDir -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -211,11 +226,13 @@ UPDATE public."Order" SET "paymentStatus"='PAID', "updatedAt"=now() WHERE id='$i
     $excPhone = ("SELECT ""customerPhone"" FROM public.""Order"" WHERE id='$idAgedExc';" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
     $openExcPhone = ("SELECT customer_phone FROM public.payment_exception WHERE order_id='$idAgedExc' LIMIT 1;" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
     $oldAuditCnt = [int]("SELECT count(*) FROM public.admin_audit_log WHERE id='aud-r27-old';" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
+    $oldFinAuditCnt = [int]("SELECT count(*) FROM public.admin_audit_log WHERE id='aud-r27-old-fin';" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
     if ($agedPhone -ne '[redacted]') { throw "Expected aged order phone to be [redacted] after restore, got $agedPhone" }
     if ($agedAttPhone -ne '[redacted]') { throw "Expected aged payment_attempt.phone to be [redacted] after restore, got $agedAttPhone" }
     if ($agedExcPhone -ne '[redacted]') { throw "Expected aged resolved payment_exception.customer_phone to be [redacted] after restore, got $agedExcPhone" }
     if ($excPhone -eq '[redacted]' -or $openExcPhone -eq '[redacted]') { throw 'Open-exception order/exception phones should be preserved after restore' }
-    if ($oldAuditCnt -ne 0) { throw "Expected expired admin_audit_log row to be purged, got $oldAuditCnt" }
+    if ($oldAuditCnt -ne 0) { throw "Expected expired non-financial admin_audit_log row to be purged, got $oldAuditCnt" }
+    if ($oldFinAuditCnt -ne 1) { throw "Expected >365d financial-supporting admin_audit_log row to be preserved for 7 years, got $oldFinAuditCnt" }
 
     Write-Host '=== 6. Reconciling post-backup payment (Order B) against provider evidence ==='
     @"
@@ -272,7 +289,19 @@ ALTER ROLE bliss_catalog WITH PASSWORD '$newCatalogPw';
     if ((Status "$dstOrigin/api/health/ready") -ne 200) { throw 'API readiness failed after secret rotation' }
     if ((Status "$dstOrigin/api/catalog") -ne 200) { throw 'Catalog endpoint failed after secret rotation' }
 
-    Write-Host "R27 drill passed: backup=$backupDir, RTO=$($restoreResult.rto_seconds)s, post-backup reconciliation verified, secret rotation verified."
+    Write-Host '=== 8. Verifying daily 24h backup schedule registration ==='
+    $schedName = "BlissR27Test_$runId"
+    try {
+        & (Join-Path $PSScriptRoot 'Install-BackupSchedule.ps1') -Install -TaskName $schedName -At '02:00' -ComposeFile 'compose.staging.yaml' -ProjectName $dstProject -BackupRoot $backupRoot -PassphraseFile $keyFile | Out-Null
+        $schedStatus = (& (Join-Path $PSScriptRoot 'Install-BackupSchedule.ps1') -Status -TaskName $schedName | Out-String) | ConvertFrom-Json
+        if (-not $schedStatus.installed -or $schedStatus.interval -ne '1d') {
+            throw "Daily backup schedule verification failed: $($schedStatus | ConvertTo-Json -Compress)"
+        }
+    } finally {
+        & (Join-Path $PSScriptRoot 'Install-BackupSchedule.ps1') -Uninstall -TaskName $schedName | Out-Null
+    }
+
+    Write-Host "R27 drill passed: backup=$backupDir, RTO=$($restoreResult.rto_seconds)s, post-backup reconciliation verified, secret rotation verified, daily backup schedule verified."
 } finally {
     $ErrorActionPreference = 'Continue'
     docker compose -f compose.staging.yaml -p $srcProject down -v --remove-orphans | Out-Null
