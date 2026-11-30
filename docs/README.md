@@ -28,6 +28,8 @@ Planning baseline: 6 October 2026; updated with owner constraints. Target: 10 De
 | [R03 service evidence](evidence/r03-service-summary.md)                 | Seven individual service baselines, raw results, retry evidence and repeat commands                               |
 | [ADR 003](adr/003-zero-budget-hosting.md)                               | Conditional hosting direction; public selection remains blocked pending evidence                                  |
 | [Deployment](deployment.md)                                             | Environment requirements, release/rollback and evidence                                                           |
+| [R27 backup & restore runbook](runbooks/runbook-backup-restore-rotation.md) | Encrypted off-volume backup, isolated restore, retention re-application and secret rotation procedure         |
+| [R27 backup/restore evidence](evidence/r27-backup-restore-lifecycle.md) | Local measured RPO/RTO restore, post-backup reconciliation, secret rotation and availability-gap evidence         |
 | [Security and data](security-and-data.md)                               | Access, secrets, payment trust and data lifecycle requirements                                                    |
 | [API and event contracts](api-and-event-contracts.md)                   | Compatibility, errors, idempotency and message evolution                                                          |
 | [Backend migration](backend-migration.md)                               | Compatibility, database baseline and Go cutover                                                                   |

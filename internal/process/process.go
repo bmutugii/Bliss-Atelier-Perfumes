@@ -292,6 +292,10 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		} else if purged > 0 {
 			logger.Info("funnel_events_purged", "count", purged)
 		}
+		retentionStore := &orders.Store{Pool: pool}
+		runRetentionSweep(ctx, retentionStore, logger)
+		retentionTicker := time.NewTicker(1 * time.Hour)
+		defer retentionTicker.Stop()
 
 		for {
 			select {
@@ -300,6 +304,10 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 				msgWg.Wait()
 				logger.Info("worker_stopped")
 				return nil
+			case <-retentionTicker.C:
+				sweepCtx, cancel := context.WithTimeout(ctx, cfg.IOTimeout)
+				runRetentionSweep(sweepCtx, retentionStore, logger)
+				cancel()
 			case <-ticker.C:
 				sweepCtx, cancel := context.WithTimeout(ctx, cfg.IOTimeout)
 				released, err := orderStore.ReleaseExpired(sweepCtx, time.Now().UTC())
@@ -342,6 +350,27 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		}
 	default:
 		return errors.New("unknown command")
+	}
+}
+
+func runRetentionSweep(ctx context.Context, orderStore interface {
+	ApplyRetentionPolicy(context.Context, time.Time) (orders.RetentionSummary, error)
+}, logger *slog.Logger) {
+	summary, err := orderStore.ApplyRetentionPolicy(ctx, time.Now().UTC())
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			logger.Error("retention_sweep_failed", "error", err.Error())
+		}
+		return
+	}
+	if summary.OrdersScrubbed > 0 || summary.AttemptsScrubbed > 0 || summary.ExceptionsScrubbed > 0 || summary.AdminAuditLogsPurged > 0 || summary.ExpiredKeysPurged > 0 {
+		logger.Info("retention_sweep_completed",
+			"orders_scrubbed", summary.OrdersScrubbed,
+			"attempts_scrubbed", summary.AttemptsScrubbed,
+			"exceptions_scrubbed", summary.ExceptionsScrubbed,
+			"admin_audit_purged", summary.AdminAuditLogsPurged,
+			"expired_keys_purged", summary.ExpiredKeysPurged,
+		)
 	}
 }
 
