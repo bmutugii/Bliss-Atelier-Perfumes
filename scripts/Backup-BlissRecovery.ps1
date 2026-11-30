@@ -35,7 +35,7 @@ function Invoke-Compose {
     }
 }
 
-function Get-FileHmacSha256Hex([string]$FilePath, [string]$PassFile) {
+function Get-BytesHmacSha256Hex([byte[]]$PayloadBytes, [string]$PassFile) {
     $passBytes = [IO.File]::ReadAllBytes($PassFile)
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
@@ -44,14 +44,35 @@ function Get-FileHmacSha256Hex([string]$FilePath, [string]$PassFile) {
         $sha.Dispose()
     }
     $hmac = [System.Security.Cryptography.HMACSHA256]::new($macKey)
-    $stream = [IO.File]::OpenRead($FilePath)
     try {
-        $hashBytes = $hmac.ComputeHash($stream)
+        $hashBytes = $hmac.ComputeHash($PayloadBytes)
         return ([BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
     } finally {
-        $stream.Dispose()
         $hmac.Dispose()
     }
+}
+
+function Get-ManifestCanonicalBytes($m) {
+    $baselineOrdered = [ordered]@{
+        orders_total          = [int64]$m.baseline.orders_total
+        paid_orders           = [int64]$m.baseline.paid_orders
+        paid_total_kes        = [int64]$m.baseline.paid_total_kes
+        mpesa_transactions    = [int64]$m.baseline.mpesa_transactions
+        fulfilled_orders      = [int64]$m.baseline.fulfilled_orders
+        payment_audit_records = [int64]$m.baseline.payment_audit_records
+    }
+    $canonical = [ordered]@{
+        snapshot_at_utc   = [string]$m.snapshot_at_utc
+        created_at_utc    = [string]$m.created_at_utc
+        database          = [string]$m.database
+        encrypted_archive = [string]$m.encrypted_archive
+        encrypted_sha256  = [string]$m.encrypted_sha256
+        dump_sha256       = [string]$m.dump_sha256
+        retention_days    = [int]$m.retention_days
+        baseline          = $baselineOrdered
+    }
+    $json = $canonical | ConvertTo-Json -Depth 10 -Compress
+    return [Text.UTF8Encoding]::new($false).GetBytes($json)
 }
 
 if (-not (Test-Path -LiteralPath $PassphraseFile)) {
@@ -169,19 +190,29 @@ COMMIT;
     if ($LASTEXITCODE -ne 0) { throw 'openssl encryption failed' }
 
     $encHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $encPath).Hash.ToLowerInvariant()
-    $encHmac = Get-FileHmacSha256Hex -FilePath $encPath -PassFile $PassphraseFile
     $dumpHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $dumpPath).Hash.ToLowerInvariant()
 
-    $manifest = [ordered]@{
+    $manifestBody = [ordered]@{
         snapshot_at_utc   = $snapInfo.snapshot_at_utc
         created_at_utc    = (Get-Date).ToUniversalTime().ToString('o')
         database          = $DbName
         encrypted_archive = 'bundle.tar.gz.enc'
         encrypted_sha256  = $encHash
-        hmac_sha256       = $encHmac
         dump_sha256       = $dumpHash
         retention_days    = $RetentionDays
         baseline          = $snapInfo.baseline
+    }
+    $manifestHmac = Get-BytesHmacSha256Hex -PayloadBytes (Get-ManifestCanonicalBytes $manifestBody) -PassFile $PassphraseFile
+    $manifest = [ordered]@{
+        snapshot_at_utc   = $manifestBody.snapshot_at_utc
+        created_at_utc    = $manifestBody.created_at_utc
+        database          = $manifestBody.database
+        encrypted_archive = $manifestBody.encrypted_archive
+        encrypted_sha256  = $manifestBody.encrypted_sha256
+        dump_sha256       = $manifestBody.dump_sha256
+        retention_days    = $manifestBody.retention_days
+        baseline          = $manifestBody.baseline
+        hmac_sha256       = $manifestHmac
     }
     $manifestPath = Join-Path $backupDir 'manifest.json'
     [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
