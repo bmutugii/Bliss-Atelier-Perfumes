@@ -13,6 +13,7 @@ $dstProject = 'bliss-r27-dst-' + $runId
 $srcSecrets = Join-Path $repoRoot ('.local/r27-src-sec-' + $runId)
 $dstSecrets = Join-Path $repoRoot ('.local/r27-dst-sec-' + $runId)
 $backupRoot = Join-Path $repoRoot ('.local/r27-backups-' + $runId)
+$restoredArtifactsDir = Join-Path $repoRoot ('.local/r27-restored-artifacts-' + $runId)
 $keyFile = Join-Path $repoRoot ('.local/r27-key-' + $runId)
 $tag = 'r27-' + $runId
 
@@ -25,8 +26,14 @@ function FreePort {
 }
 
 function Status([string]$url) {
-    try { return [int](Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 10).StatusCode }
-    catch { if ($null -ne $_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }; throw }
+    for ($i = 0; $i -lt 5; $i++) {
+        try { return [int](Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 10).StatusCode }
+        catch {
+            if ($null -ne $_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
+            if ($i -eq 4) { throw }
+            Start-Sleep -Seconds 2
+        }
+    }
 }
 
 $envBackup = @{}
@@ -82,7 +89,7 @@ try {
     $env:BLISS_HTTP_PORT = $srcPort
     $env:BLISS_HTTPS_PORT = $srcHttps
 
-    docker compose -f compose.staging.yaml -p $srcProject up -d --wait --wait-timeout 120
+    docker compose -f compose.staging.yaml -p $srcProject up -d --wait --wait-timeout 240
     if ($LASTEXITCODE -ne 0) { throw 'Source staging stack failed to start' }
     $srcOrigin = "http://127.0.0.1:$srcPort"
     if ((Status "$srcOrigin/api/health/ready") -ne 200) { throw 'Source API readiness failed' }
@@ -124,8 +131,10 @@ VALUES ('tx-a', now(), now(), '$idA', 'RCPT-R27-A', 'SUCCEEDED');
 UPDATE public."Order" SET "paymentStatus"='PAID', "updatedAt"=now() WHERE id='$idA';
 UPDATE public.order_fulfillment SET status='fulfilled', updated_at=now() - interval '95 days' WHERE order_id IN ('$idAged', '$idAgedExc');
 UPDATE public."Order" SET "paymentStatus"='PAID', "updatedAt"=now() - interval '95 days' WHERE id IN ('$idAged', '$idAgedExc');
-INSERT INTO public.payment_exception (id, order_id, exception_type, provider, expected_amount_kes, status, created_at, updated_at)
-VALUES (gen_random_uuid(), '$idAgedExc', 'AMOUNT_MISMATCH', 'mpesa', $totalA, 'open', now() - interval '95 days', now() - interval '95 days');
+INSERT INTO public.payment_exception (id, order_id, exception_type, provider, customer_phone, expected_amount_kes, status, resolution_action, resolved_by, created_at, updated_at)
+VALUES (gen_random_uuid(), '$idAged', 'DUPLICATE_RECEIPT', 'mpesa', '254733445566', $totalA, 'resolved', 'dismissed_duplicate', 'owner-r27', now() - interval '95 days', now() - interval '95 days');
+INSERT INTO public.payment_exception (id, order_id, exception_type, provider, customer_phone, expected_amount_kes, status, created_at, updated_at)
+VALUES (gen_random_uuid(), '$idAgedExc', 'AMOUNT_MISMATCH', 'mpesa', '254744556677', $totalA, 'open', now() - interval '95 days', now() - interval '95 days');
 INSERT INTO public.admin_audit_log (id, user_id, actor_role, action, resource, resource_id, ip_address, metadata, created_at)
 VALUES ('aud-r27-old', NULL, 'owner', 'old_action', 'order', '$idA', '127.0.0.1', '{}'::jsonb, now() - interval '370 days');
 "@ | docker compose -f compose.staging.yaml -p $srcProject exec -T db psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev | Out-Null
@@ -136,7 +145,34 @@ VALUES ('aud-r27-old', NULL, 'owner', 'old_action', 'order', '$idA', '127.0.0.1'
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $backupDir)) { throw 'Backup-BlissRecovery.ps1 failed' }
     if (Test-Path -LiteralPath (Join-Path $backupDir 'bundle.tar.gz')) { throw 'Plaintext bundle.tar.gz was not removed' }
     if (Test-Path -LiteralPath (Join-Path $backupDir 'staging')) { throw 'Plaintext staging directory was not removed' }
-    Write-Host "Encrypted backup created at: $backupDir"
+    $manifestObj = Get-Content -LiteralPath (Join-Path $backupDir 'manifest.json') -Raw | ConvertFrom-Json
+    if (-not $manifestObj.snapshot_at_utc -or -not $manifestObj.hmac_sha256) {
+        throw 'Backup manifest missing snapshot_at_utc or hmac_sha256'
+    }
+    Write-Host "Encrypted backup created at: $backupDir (snapshot=$($manifestObj.snapshot_at_utc))"
+
+    # Negative control: prove tampered ciphertext + recomputed SHA-256 is rejected by HMAC-SHA256
+    $tamperDir = Join-Path $backupRoot ('tamper-' + $runId)
+    Copy-Item -LiteralPath $backupDir -Destination $tamperDir -Recurse -Force
+    try {
+        $tamperEnc = Join-Path $tamperDir 'bundle.tar.gz.enc'
+        $bytes = [IO.File]::ReadAllBytes($tamperEnc)
+        $bytes[0] = $bytes[0] -bxor 0xFF
+        [IO.File]::WriteAllBytes($tamperEnc, $bytes)
+        $tamperManifestPath = Join-Path $tamperDir 'manifest.json'
+        $tamperManifest = Get-Content -LiteralPath $tamperManifestPath -Raw | ConvertFrom-Json
+        $tamperManifest.encrypted_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $tamperEnc).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText($tamperManifestPath, ($tamperManifest | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
+        $hmacRejected = $false
+        try {
+            & (Join-Path $PSScriptRoot 'Restore-BlissRecovery.ps1') -BackupDir $tamperDir -PassphraseFile $keyFile -ComposeFile 'compose.staging.yaml' -ProjectName $dstProject | Out-Null
+        } catch {
+            if ($_.Exception.Message -match 'HMAC-SHA256') { $hmacRejected = $true }
+        }
+        if (-not $hmacRejected) { throw 'Tampered backup archive was not rejected by HMAC-SHA256 verification' }
+    } finally {
+        Remove-Item -LiteralPath $tamperDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 
     Write-Host '=== 4. Simulating post-backup payment collection (T1 > T0) for Order B ==='
     @"
@@ -152,23 +188,33 @@ UPDATE public."Order" SET "paymentStatus"='PAID', "updatedAt"=now() WHERE id='$i
     $env:BLISS_HTTP_PORT = $dstPort
     $env:BLISS_HTTPS_PORT = $dstHttps
 
-    docker compose -f compose.staging.yaml -p $dstProject up -d --wait --wait-timeout 120 db
+    docker compose -f compose.staging.yaml -p $dstProject up -d --wait --wait-timeout 240 db
     if ($LASTEXITCODE -ne 0) { throw 'Isolated target DB failed to start' }
 
-    $restoreResultRaw = & (Join-Path $PSScriptRoot 'Restore-BlissRecovery.ps1') -BackupDir $backupDir -PassphraseFile $keyFile -ComposeFile 'compose.staging.yaml' -ProjectName $dstProject -ApplyRetention $true
+    $restoreResultRaw = & (Join-Path $PSScriptRoot 'Restore-BlissRecovery.ps1') -BackupDir $backupDir -PassphraseFile $keyFile -ComposeFile 'compose.staging.yaml' -ProjectName $dstProject -ArtifactsTargetDir $restoredArtifactsDir -ApplyRetention $true
     if ($LASTEXITCODE -ne 0) { throw 'Restore-BlissRecovery.ps1 failed' }
     $restoreResult = ($restoreResultRaw | Out-String) | ConvertFrom-Json
     Write-Host "Measured RTO: $($restoreResult.rto_seconds)s"
 
-    docker compose -f compose.staging.yaml -p $dstProject up -d --wait --wait-timeout 120
+    # Verify bundled config and assets were restored to the explicit target location
+    if (-not (Test-Path -LiteralPath (Join-Path $restoredArtifactsDir 'config/compose.staging.yaml'))) { throw 'Restored config/compose.staging.yaml missing' }
+    if (-not (Test-Path -LiteralPath (Join-Path $restoredArtifactsDir 'config/infra/docker/Caddyfile'))) { throw 'Restored config/infra/docker/Caddyfile missing' }
+    if (-not (Test-Path -LiteralPath (Join-Path $restoredArtifactsDir 'assets/web/static'))) { throw 'Restored assets/web/static missing' }
+
+    docker compose -f compose.staging.yaml -p $dstProject up -d --wait --wait-timeout 240
     if ($LASTEXITCODE -ne 0) { throw 'Isolated target stack failed to start after restore' }
 
-    # Verify R01 retention re-application on restored DB
+    # Verify R01 retention re-application on restored DB (including payment_attempt & payment_exception copies)
     $agedPhone = ("SELECT ""customerPhone"" FROM public.""Order"" WHERE id='$idAged';" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
+    $agedAttPhone = ("SELECT phone FROM public.payment_attempt WHERE order_id='$idAged' LIMIT 1;" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
+    $agedExcPhone = ("SELECT customer_phone FROM public.payment_exception WHERE order_id='$idAged' LIMIT 1;" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
     $excPhone = ("SELECT ""customerPhone"" FROM public.""Order"" WHERE id='$idAgedExc';" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
+    $openExcPhone = ("SELECT customer_phone FROM public.payment_exception WHERE order_id='$idAgedExc' LIMIT 1;" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
     $oldAuditCnt = [int]("SELECT count(*) FROM public.admin_audit_log WHERE id='aud-r27-old';" | docker compose -f compose.staging.yaml -p $dstProject exec -T db psql -X -At -U bliss_admin -d bliss_dev).Trim()
     if ($agedPhone -ne '[redacted]') { throw "Expected aged order phone to be [redacted] after restore, got $agedPhone" }
-    if ($excPhone -eq '[redacted]') { throw 'Open-exception order phone should be preserved after restore' }
+    if ($agedAttPhone -ne '[redacted]') { throw "Expected aged payment_attempt.phone to be [redacted] after restore, got $agedAttPhone" }
+    if ($agedExcPhone -ne '[redacted]') { throw "Expected aged resolved payment_exception.customer_phone to be [redacted] after restore, got $agedExcPhone" }
+    if ($excPhone -eq '[redacted]' -or $openExcPhone -eq '[redacted]') { throw 'Open-exception order/exception phones should be preserved after restore' }
     if ($oldAuditCnt -ne 0) { throw "Expected expired admin_audit_log row to be purged, got $oldAuditCnt" }
 
     Write-Host '=== 6. Reconciling post-backup payment (Order B) against provider evidence ==='
@@ -221,7 +267,7 @@ ALTER ROLE bliss_catalog WITH PASSWORD '$newCatalogPw';
     if ($oldPwExit -eq 0) { throw 'Old runtime password was still accepted after rotation' }
 
     # Recreate api, frontend, and proxy (to refresh upstream container IP) with rotated secrets and verify readiness
-    docker compose -f compose.staging.yaml -p $dstProject up -d --force-recreate --wait --wait-timeout 120 api frontend proxy
+    docker compose -f compose.staging.yaml -p $dstProject up -d --force-recreate --wait --wait-timeout 240 api frontend proxy
     if ($LASTEXITCODE -ne 0) { throw 'Failed to recreate api/frontend/proxy with rotated secrets' }
     if ((Status "$dstOrigin/api/health/ready") -ne 200) { throw 'API readiness failed after secret rotation' }
     if ((Status "$dstOrigin/api/catalog") -ne 200) { throw 'Catalog endpoint failed after secret rotation' }
@@ -232,7 +278,7 @@ ALTER ROLE bliss_catalog WITH PASSWORD '$newCatalogPw';
     docker compose -f compose.staging.yaml -p $srcProject down -v --remove-orphans | Out-Null
     docker compose -f compose.staging.yaml -p $dstProject down -v --remove-orphans | Out-Null
     if ($cleanupImages) { docker image rm "bliss-backend:$tag" "bliss-frontend:$tag" "bliss-postgres:$tag" | Out-Null }
-    Remove-Item -LiteralPath $srcSecrets, $dstSecrets, $backupRoot, $keyFile -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $srcSecrets, $dstSecrets, $backupRoot, $restoredArtifactsDir, $keyFile -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($k in $envBackup.Keys) { [Environment]::SetEnvironmentVariable($k, $envBackup[$k], 'Process') }
     Pop-Location
 }
