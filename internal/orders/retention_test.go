@@ -48,16 +48,36 @@ func TestApplyRetentionPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Attach an open payment exception to excOrder so retention preserves its contact details.
+	// Attach a resolved payment exception (should be scrubbed) and an open payment exception (should be preserved).
+	resolvedPhone := "254711111111"
+	openPhone := "254722222222"
+	resolvedBy := "owner-1"
+	resolvedAction := "dismissed_duplicate"
 	note := "needs review"
+	if _, err := store.RecordPaymentException(ctx, PaymentException{
+		OrderID:          &oldOrder.ID,
+		ExceptionType:    ExceptionDuplicateReceipt,
+		Status:           ExceptionStatusResolved,
+		CustomerPhone:    &resolvedPhone,
+		ResolutionAction: &resolvedAction,
+		ResolvedBy:       &resolvedBy,
+		Evidence:         &note,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.RecordPaymentException(ctx, PaymentException{
 		OrderID:           &excOrder.ID,
 		ExceptionType:     ExceptionAmountMismatch,
 		Status:            ExceptionStatusOpen,
+		CustomerPhone:     &openPhone,
 		ReceivedAmountKes: &excOrder.TotalKes,
 		ExpectedAmountKes: &excOrder.TotalKes,
 		Evidence:          &note,
 	}); err != nil {
+		t.Fatal(err)
+	}
+	// Mark oldOrder's initial payment_attempt as failed so oldOrder is eligible for scrubbing.
+	if _, err := pool.Exec(ctx, `UPDATE public.payment_attempt SET status = 'failed' WHERE order_id = $1`, oldOrder.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -70,8 +90,8 @@ func TestApplyRetentionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyRetentionPolicy failed: %v", err)
 	}
-	if summary.OrdersScrubbed != 1 {
-		t.Fatalf("expected 1 order scrubbed, got %+v", summary)
+	if summary.OrdersScrubbed != 1 || summary.AttemptsScrubbed != 1 || summary.ExceptionsScrubbed != 1 {
+		t.Fatalf("expected 1 order, 1 attempt, and 1 resolved exception scrubbed, got %+v", summary)
 	}
 	if summary.AdminAuditLogsPurged != 1 {
 		t.Fatalf("expected 1 admin audit log purged, got %+v", summary)
@@ -92,6 +112,18 @@ func TestApplyRetentionPolicy(t *testing.T) {
 	var receipt string
 	if err := pool.QueryRow(ctx, `SELECT "mpesaReceiptNumber" FROM public."MpesaTransaction" WHERE "orderId" = $1`, oldOrder.ID).Scan(&receipt); err != nil || receipt != "RCPT-OLD-1" {
 		t.Fatalf("expected preserved receipt RCPT-OLD-1, got %q (%v)", receipt, err)
+	}
+
+	// Verify oldOrder's payment_attempt and resolved payment_exception phones are redacted, while excOrder's are preserved.
+	var attPhone, excPhone string
+	if err := pool.QueryRow(ctx, `SELECT phone FROM public.payment_attempt WHERE order_id = $1 LIMIT 1`, oldOrder.ID).Scan(&attPhone); err != nil || attPhone != RedactedPlaceholder {
+		t.Fatalf("expected redacted payment_attempt phone, got %q (%v)", attPhone, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT customer_phone FROM public.payment_exception WHERE order_id = $1 LIMIT 1`, oldOrder.ID).Scan(&excPhone); err != nil || excPhone != RedactedPlaceholder {
+		t.Fatalf("expected redacted resolved payment_exception phone, got %q (%v)", excPhone, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT customer_phone FROM public.payment_exception WHERE order_id = $1 LIMIT 1`, excOrder.ID).Scan(&excPhone); err != nil || excPhone == RedactedPlaceholder {
+		t.Fatalf("open exception phone should not have been scrubbed, got %q (%v)", excPhone, err)
 	}
 
 	// Verify excOrder and recentOrder were NOT scrubbed.
