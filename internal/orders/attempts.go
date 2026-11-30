@@ -300,6 +300,18 @@ func (s *Store) UpdatePaymentAttempt(ctx context.Context, attemptID, status, pro
 	return nil
 }
 
+func (s *Store) ClaimPaymentAttempt(ctx context.Context, attemptID string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE public.payment_attempt
+		SET status = $1, error_message = 'provider initiation in progress', updated_at = now()
+		WHERE id = $2 AND status = $3
+	`, AttemptUnknown, attemptID, AttemptCreated)
+	if err != nil {
+		return false, fmt.Errorf("failed to claim payment attempt: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // FindPaymentAttemptByProviderTx finds a payment attempt by its provider transaction ID (e.g. NCBA TransactionID or Daraja CheckoutRequestID).
 func (s *Store) FindPaymentAttemptByProviderTx(ctx context.Context, providerTxID string) (*PaymentAttempt, error) {
 	if providerTxID == "" {
