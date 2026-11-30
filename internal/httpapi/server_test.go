@@ -145,6 +145,7 @@ type mockOrderService struct {
 	getLatestAttFn    func(ctx context.Context, orderID string) (*orders.PaymentAttempt, error)
 	getAttemptsFn     func(ctx context.Context, orderID string) ([]orders.PaymentAttempt, error)
 	confirmPayFn      func(ctx context.Context, orderID string, receiptNumber string, paidAmountKes ...int) error
+	claimAttemptFn    func(ctx context.Context, attemptID string) (bool, error)
 	updateAttemptFn   func(ctx context.Context, attemptID, status, providerTxID, providerRefID, errorMsg string) error
 	findByProvTxFn    func(ctx context.Context, providerTxID string) (*orders.PaymentAttempt, error)
 	findInFlightFn    func(ctx context.Context, phone string, amountKes int, within time.Duration) (*orders.PaymentAttempt, error)
@@ -273,6 +274,13 @@ func (m *mockOrderService) ConfirmPayment(ctx context.Context, orderID string, r
 		return m.confirmPayFn(ctx, orderID, receiptNumber, paidAmountKes...)
 	}
 	return nil
+}
+
+func (m *mockOrderService) ClaimPaymentAttempt(ctx context.Context, attemptID string) (bool, error) {
+	if m.claimAttemptFn != nil {
+		return m.claimAttemptFn(ctx, attemptID)
+	}
+	return true, nil
 }
 
 func (m *mockOrderService) UpdatePaymentAttempt(ctx context.Context, attemptID, status, providerTxID, providerRefID, errorMsg string) error {
