@@ -35,6 +35,25 @@ function Invoke-Compose {
     }
 }
 
+function Get-FileHmacSha256Hex([string]$FilePath, [string]$PassFile) {
+    $passBytes = [IO.File]::ReadAllBytes($PassFile)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $macKey = $sha.ComputeHash($passBytes)
+    } finally {
+        $sha.Dispose()
+    }
+    $hmac = [System.Security.Cryptography.HMACSHA256]::new($macKey)
+    $stream = [IO.File]::OpenRead($FilePath)
+    try {
+        $hashBytes = $hmac.ComputeHash($stream)
+        return ([BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $hmac.Dispose()
+    }
+}
+
 if (-not (Test-Path -LiteralPath $PassphraseFile)) {
     throw "Backup passphrase file not found: $PassphraseFile"
 }
@@ -50,35 +69,72 @@ $backupDir = Join-Path $resolvedRoot "backup-$stamp-$suffix"
 $stagingDir = Join-Path $backupDir 'staging'
 New-Item -ItemType Directory -Force -Path $stagingDir, (Join-Path $stagingDir 'config'), (Join-Path $stagingDir 'assets') | Out-Null
 
+$snapOutFile = Join-Path $backupDir 'snapshot.json'
+$snapTag = "bliss_snap_$suffix"
+$snapJob = $null
+
 try {
-    # 1. Dump PostgreSQL outside runtime volumes
+    $cid = (Invoke-Compose -ComposeArgs @('ps', '-q', $DbService)).Trim()
+    if (-not $cid) { throw "Could not resolve container ID for $DbService" }
+
+    # 1. Export a consistent PostgreSQL REPEATABLE READ snapshot and capture its timestamp + baseline counts from that exact snapshot
+    $remoteSnap = "/tmp/bliss-snap-$suffix.json"
+    $snapSql = @"
+BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+\o $remoteSnap
+SELECT json_build_object(
+    'snapshot_id', pg_export_snapshot(),
+    'snapshot_at_utc', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    'baseline', json_build_object(
+        'orders_total', (SELECT count(*) FROM public."Order"),
+        'paid_orders', (SELECT count(*) FROM public."Order" WHERE "paymentStatus" = 'PAID'),
+        'paid_total_kes', (SELECT coalesce(sum("totalKes"), 0) FROM public."Order" WHERE "paymentStatus" = 'PAID'),
+        'mpesa_transactions', (SELECT count(*) FROM public."MpesaTransaction"),
+        'fulfilled_orders', (SELECT count(*) FROM public.order_fulfillment WHERE status = 'fulfilled'),
+        'payment_audit_records', (SELECT count(*) FROM public.payment_audit_ledger)
+    )
+)::text;
+\o
+SELECT pg_sleep(180) /* $snapTag */;
+COMMIT;
+"@
+    $snapJob = Start-Job -ScriptBlock {
+        param($containerId, $dbUser, $dbName, $sql)
+        $sql | & docker exec -i $containerId psql -X -At -v ON_ERROR_STOP=1 -U $dbUser -d $dbName | Out-Null
+    } -ArgumentList $cid, $DbUser, $DbName, $snapSql
+
+    $snapInfo = $null
+    for ($i = 0; $i -lt 40; $i++) {
+        $ErrorActionPreference = 'Continue'
+        $rawSnap = (& docker exec $cid cat $remoteSnap 2>$null | Out-String).Trim()
+        $catExit = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($catExit -eq 0 -and $rawSnap.StartsWith('{')) {
+            $snapInfo = $rawSnap | ConvertFrom-Json
+            break
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $snapInfo -or -not $snapInfo.snapshot_id) {
+        throw 'Failed to export consistent PostgreSQL snapshot for backup'
+    }
+
+    # 2. Dump PostgreSQL using the exact exported snapshot outside runtime volumes
     $dumpPath = Join-Path $stagingDir 'database.dump'
     $remoteDump = "/tmp/bliss-backup-$suffix.dump"
-    Invoke-Compose -ComposeArgs @('exec', '-T', $DbService, 'pg_dump', '--format=custom', '--schema=public', '-U', $DbUser, '-d', $DbName, '-f', $remoteDump) | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'pg_dump inside container failed' }
     try {
-        $cid = (Invoke-Compose -ComposeArgs @('ps', '-q', $DbService)).Trim()
-        if (-not $cid) { throw "Could not resolve container ID for $DbService" }
+        & docker exec $cid pg_dump --format=custom --schema=public "--snapshot=$($snapInfo.snapshot_id)" -U $DbUser -d $DbName -f $remoteDump
+        if ($LASTEXITCODE -ne 0) { throw 'pg_dump with exported snapshot failed' }
         & docker cp "${cid}:$remoteDump" $dumpPath
         if ($LASTEXITCODE -ne 0) { throw 'docker cp of database.dump failed' }
     } finally {
-        Invoke-Compose -ComposeArgs @('exec', '-T', $DbService, 'rm', '-f', $remoteDump) | Out-Null
+        & docker exec $cid rm -f $remoteDump $remoteSnap | Out-Null
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%$snapTag%' AND query NOT LIKE '%pg_stat_activity%' AND pid <> pg_backend_pid();" | & docker exec -i $cid psql -X -At -U $DbUser -d $DbName | Out-Null
+        if ($snapJob) {
+            Stop-Job -Job $snapJob -ErrorAction SilentlyContinue | Out-Null
+            Remove-Job -Job $snapJob -Force -ErrorAction SilentlyContinue | Out-Null
+        }
     }
-
-    # 2. Capture pre-backup verification baseline counts/totals (pipe SQL via stdin to preserve double-quoted identifiers)
-    $countsSql = @"
-SELECT json_build_object(
-    'orders_total', (SELECT count(*) FROM public."Order"),
-    'paid_orders', (SELECT count(*) FROM public."Order" WHERE "paymentStatus" = 'PAID'),
-    'paid_total_kes', (SELECT coalesce(sum("totalKes"), 0) FROM public."Order" WHERE "paymentStatus" = 'PAID'),
-    'mpesa_transactions', (SELECT count(*) FROM public."MpesaTransaction"),
-    'fulfilled_orders', (SELECT count(*) FROM public.order_fulfillment WHERE status = 'fulfilled'),
-    'payment_audit_records', (SELECT count(*) FROM public.payment_audit_ledger)
-)::text;
-"@
-    $countsRaw = $countsSql | Invoke-Compose -ComposeArgs @('exec', '-T', $DbService, 'psql', '-X', '-At', '-U', $DbUser, '-d', $DbName)
-    if ($LASTEXITCODE -ne 0 -or -not $countsRaw) { throw 'Failed to query pre-backup baseline counts' }
-    $baseline = ($countsRaw | Out-String).Trim() | ConvertFrom-Json
 
     # 3. Copy non-secret config and catalog/media assets
     foreach ($rel in $ConfigPaths) {
@@ -98,7 +154,7 @@ SELECT json_build_object(
         }
     }
 
-    # 4. Package and encrypt off-volume archive (AES-256-CBC + PBKDF2)
+    # 4. Package, encrypt (AES-256-CBC + PBKDF2), and authenticate (keyed HMAC-SHA256)
     $tarPath = Join-Path $backupDir 'bundle.tar.gz'
     $encPath = Join-Path $backupDir 'bundle.tar.gz.enc'
     Push-Location $backupDir
@@ -113,21 +169,28 @@ SELECT json_build_object(
     if ($LASTEXITCODE -ne 0) { throw 'openssl encryption failed' }
 
     $encHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $encPath).Hash.ToLowerInvariant()
+    $encHmac = Get-FileHmacSha256Hex -FilePath $encPath -PassFile $PassphraseFile
     $dumpHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $dumpPath).Hash.ToLowerInvariant()
 
     $manifest = [ordered]@{
+        snapshot_at_utc   = $snapInfo.snapshot_at_utc
         created_at_utc    = (Get-Date).ToUniversalTime().ToString('o')
         database          = $DbName
         encrypted_archive = 'bundle.tar.gz.enc'
         encrypted_sha256  = $encHash
+        hmac_sha256       = $encHmac
         dump_sha256       = $dumpHash
         retention_days    = $RetentionDays
-        baseline          = $baseline
+        baseline          = $snapInfo.baseline
     }
     $manifestPath = Join-Path $backupDir 'manifest.json'
     [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 10), [Text.UTF8Encoding]::new($false))
 } finally {
-    # Ensure zero unencrypted dump/tar files remain on disk
+    if ($snapJob) {
+        Stop-Job -Job $snapJob -ErrorAction SilentlyContinue | Out-Null
+        Remove-Job -Job $snapJob -Force -ErrorAction SilentlyContinue | Out-Null
+    }
+    Remove-Item -LiteralPath $snapOutFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $backupDir 'bundle.tar.gz') -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
 }
