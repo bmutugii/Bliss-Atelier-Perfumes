@@ -385,6 +385,7 @@
         return;
       }
       $("counterRetry").hidden = true;
+      $("counterNewSale").hidden = attempt.status === "accepted";
       counterState(attempt.status === "accepted" ? "Waiting for the customer to complete the M-Pesa prompt…" : "Payment initiation is unconfirmed. Verify payment before attempting another sale.");
       counterPollTimer = setTimeout(pollCounterPayment, 2000);
     } catch (error) {
