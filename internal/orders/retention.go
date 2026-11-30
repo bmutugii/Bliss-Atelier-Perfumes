@@ -9,8 +9,10 @@ import (
 const (
 	// OperationalContactRetention matches R01: 90 days after completion.
 	OperationalContactRetention = 90 * 24 * time.Hour
-	// AdminAuditRetention matches R01: 12 months for security/admin audit logs.
+	// AdminAuditRetention matches R01: 12 months for non-financial security/admin audit logs.
 	AdminAuditRetention = 365 * 24 * time.Hour
+	// FinancialAuditRetention matches R01: 7 years for financial-supporting audit records.
+	FinancialAuditRetention = 7 * 365 * 24 * time.Hour
 	// RedactedPlaceholder marks scrubbed operational contact/location fields.
 	RedactedPlaceholder = "[redacted]"
 )
@@ -53,6 +55,7 @@ func (s *Store) ApplyRetentionPolicy(ctx context.Context, now time.Time) (Retent
 	}
 	contactCutoff := now.Add(-OperationalContactRetention)
 	auditCutoff := now.Add(-AdminAuditRetention)
+	financialAuditCutoff := now.Add(-FinancialAuditRetention)
 	idempCutoff := now.Add(-7 * 24 * time.Hour)
 
 	tx, err := s.Pool.Begin(ctx)
@@ -112,7 +115,21 @@ func (s *Store) ApplyRetentionPolicy(ctx context.Context, now time.Time) (Retent
 	}
 	summary.ExceptionsScrubbed = excTag.RowsAffected()
 
-	auditTag, err := tx.Exec(ctx, `DELETE FROM public.admin_audit_log WHERE created_at <= $1`, auditCutoff)
+	auditTag, err := tx.Exec(ctx, `
+		DELETE FROM public.admin_audit_log
+		WHERE (
+		    created_at <= $1
+		    AND resource NOT IN (
+		        'order',
+		        'payment',
+		        'payment_exception',
+		        'payment_audit_ledger',
+		        'exchange_request',
+		        'catalog_product',
+		        'stock_control',
+		        'stock_batch'
+		    )
+		) OR created_at <= $2`, auditCutoff, financialAuditCutoff)
 	if err != nil {
 		return RetentionSummary{}, fmt.Errorf("purge expired admin audit logs: %w", err)
 	}
