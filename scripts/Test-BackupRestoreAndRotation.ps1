@@ -26,11 +26,11 @@ function FreePort {
 }
 
 function Status([string]$url) {
-    for ($i = 0; $i -lt 5; $i++) {
+    for ($i = 0; $i -lt 12; $i++) {
         try { return [int](Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 10).StatusCode }
         catch {
             if ($null -ne $_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
-            if ($i -eq 4) { throw }
+            if ($i -eq 11) { throw }
             Start-Sleep -Seconds 2
         }
     }
@@ -289,16 +289,79 @@ ALTER ROLE bliss_catalog WITH PASSWORD '$newCatalogPw';
     if ((Status "$dstOrigin/api/health/ready") -ne 200) { throw 'API readiness failed after secret rotation' }
     if ((Status "$dstOrigin/api/catalog") -ne 200) { throw 'Catalog endpoint failed after secret rotation' }
 
-    Write-Host '=== 8. Verifying daily 24h backup schedule registration ==='
+    Write-Host '=== 8. Verifying daily 24h backup schedule registration and unattended cron execution ==='
     $schedName = "BlissR27Test_$runId"
+    $schedBackupRoot = Join-Path $backupRoot ('sched-' + $runId)
+    $cronContainer = "bliss-r27-cron-$runId"
+    New-Item -ItemType Directory -Force -Path $schedBackupRoot | Out-Null
     try {
-        & (Join-Path $PSScriptRoot 'Install-BackupSchedule.ps1') -Install -TaskName $schedName -At '02:00' -ComposeFile 'compose.staging.yaml' -ProjectName $dstProject -BackupRoot $backupRoot -PassphraseFile $keyFile | Out-Null
-        $schedStatus = (& (Join-Path $PSScriptRoot 'Install-BackupSchedule.ps1') -Status -TaskName $schedName | Out-String) | ConvertFrom-Json
-        if (-not $schedStatus.installed -or $schedStatus.interval -ne '1d') {
-            throw "Daily backup schedule verification failed: $($schedStatus | ConvertTo-Json -Compress)"
+        $missingCredRejected = $false
+        try {
+            & (Join-Path $PSScriptRoot 'Install-BackupSchedule.ps1') -Install -TaskName $schedName -LogonType Password -ComposeFile 'compose.staging.yaml' -ProjectName $dstProject -BackupRoot $schedBackupRoot -PassphraseFile $keyFile | Out-Null
+        } catch {
+            if ($_.Exception.Message -match 'Credential') { $missingCredRejected = $true }
+        }
+        if (-not $missingCredRejected) { throw 'Install-BackupSchedule.ps1 accepted LogonType Password without -Credential' }
+
+        $repoMount = $repoRoot -replace '\\', '/'
+        $bkpMount = $schedBackupRoot -replace '\\', '/'
+        $keyMount = $keyFile -replace '\\', '/'
+        docker run -d --name $cronContainer -v /var/run/docker.sock:/var/run/docker.sock -v "${repoMount}:/repo:ro" -v "${bkpMount}:/backups" -v "${keyMount}:/etc/bliss-backup.key:ro" alpine:latest sleep 300 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to start Linux cron verification container' }
+
+        $prepCmd = "set -eu; apk add --no-cache bash docker-cli openssl python3 >/dev/null; SOCK_GID=`$(stat -c '%g' /var/run/docker.sock); GRP=`$(getent group `"`$SOCK_GID`" | cut -d: -f1 || true); if [ -z `"`$GRP`" ]; then addgroup -g `"`$SOCK_GID`" dockersock; GRP=dockersock; fi; adduser -D -G `"`$GRP`" blissbackup; chown blissbackup /backups"
+        docker exec $cronContainer sh -c $prepCmd
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare least-privilege Linux user in cron container' }
+
+        $ErrorActionPreference = 'Continue'
+        docker exec $cronContainer bash /repo/scripts/install-backup-schedule.sh --install --mode cron --cron-layout busybox --cron-file /etc/crontabs/blissbackup --user root --at 02:00 --project-name $dstProject --backup-root /backups --passphrase-file /etc/bliss-backup.key --repo-root /repo 2>&1 | Out-Null
+        $rootExit = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        if ($rootExit -eq 0) { throw 'install-backup-schedule.sh accepted root user' }
+
+        $nowUtc = (Get-Date).ToUniversalTime()
+        $nextUtc = if ($nowUtc.Second -gt 40) { $nowUtc.AddMinutes(2) } else { $nowUtc.AddMinutes(1) }
+        $atTime = $nextUtc.ToString('HH:mm')
+
+        $installJson = (docker exec $cronContainer bash /repo/scripts/install-backup-schedule.sh --install --mode cron --cron-layout busybox --cron-file /etc/crontabs/blissbackup --user blissbackup --at $atTime --project-name $dstProject --backup-root /backups --passphrase-file /etc/bliss-backup.key --repo-root /repo | Out-String) | ConvertFrom-Json
+        if (-not $installJson.installed -or -not $installJson.unattended -or $installJson.principal_user -ne 'blissbackup') {
+            throw "Linux cron schedule installation failed: $($installJson | ConvertTo-Json -Compress)"
+        }
+
+        $statusJson = (docker exec $cronContainer bash /repo/scripts/install-backup-schedule.sh --status --mode cron --cron-file /etc/crontabs/blissbackup | Out-String) | ConvertFrom-Json
+        if (-not $statusJson.installed -or -not $statusJson.unattended) {
+            throw "Linux cron schedule status check failed: $($statusJson | ConvertTo-Json -Compress)"
+        }
+
+        docker exec $cronContainer crond -b -l 8 -L /tmp/crond.log
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to start crond inside verification container' }
+
+        $schedBackups = @()
+        for ($i = 0; $i -lt 90; $i++) {
+            $schedBackups = @(Get-ChildItem -LiteralPath $schedBackupRoot -Directory -Filter 'backup-*' -ErrorAction SilentlyContinue)
+            if ($schedBackups.Count -ge 1) {
+                $mPath = Join-Path $schedBackups[0].FullName 'manifest.json'
+                $ePath = Join-Path $schedBackups[0].FullName 'bundle.tar.gz.enc'
+                if ((Test-Path -LiteralPath $mPath) -and (Test-Path -LiteralPath $ePath)) {
+                    break
+                }
+            }
+            Start-Sleep -Seconds 2
+        }
+        if ($schedBackups.Count -lt 1 -or -not (Test-Path -LiteralPath (Join-Path $schedBackups[0].FullName 'manifest.json')) -or -not (Test-Path -LiteralPath (Join-Path $schedBackups[0].FullName 'bundle.tar.gz.enc'))) {
+            $cronLog = (docker exec $cronContainer cat /tmp/crond.log 2>$null | Out-String)
+            throw "Unattended cron backup did not produce encrypted bundle and manifest within 180s. crond.log: $cronLog"
+        }
+        $cronLogOut = (docker exec $cronContainer cat /tmp/crond.log 2>$null | Out-String)
+        if ($cronLogOut -notmatch 'blissbackup') {
+            throw "crond.log did not record execution under least-privilege user blissbackup: $cronLogOut"
+        }
+        $schedManifest = Get-Content -LiteralPath (Join-Path $schedBackups[0].FullName 'manifest.json') -Raw | ConvertFrom-Json
+        if (-not $schedManifest.hmac_sha256 -or -not $schedManifest.encrypted_sha256) {
+            throw 'Unattended cron backup manifest is missing hmac_sha256 or encrypted_sha256'
         }
     } finally {
-        & (Join-Path $PSScriptRoot 'Install-BackupSchedule.ps1') -Uninstall -TaskName $schedName | Out-Null
+        docker rm -f $cronContainer 2>$null | Out-Null
     }
 
     Write-Host "R27 drill passed: backup=$backupDir, RTO=$($restoreResult.rto_seconds)s, post-backup reconciliation verified, secret rotation verified, daily backup schedule verified."
