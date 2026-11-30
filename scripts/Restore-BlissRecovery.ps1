@@ -7,6 +7,7 @@ param(
     [string]$DbService = 'db',
     [string]$DbUser = 'bliss_admin',
     [string]$DbName = 'bliss_dev',
+    [string]$ArtifactsTargetDir = '',
     [bool]$ApplyRetention = $true
 )
 
@@ -31,6 +32,25 @@ function Invoke-Compose {
     }
 }
 
+function Get-FileHmacSha256Hex([string]$FilePath, [string]$PassFile) {
+    $passBytes = [IO.File]::ReadAllBytes($PassFile)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $macKey = $sha.ComputeHash($passBytes)
+    } finally {
+        $sha.Dispose()
+    }
+    $hmac = [System.Security.Cryptography.HMACSHA256]::new($macKey)
+    $stream = [IO.File]::OpenRead($FilePath)
+    try {
+        $hashBytes = $hmac.ComputeHash($stream)
+        return ([BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $hmac.Dispose()
+    }
+}
+
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 $manifestPath = Join-Path $BackupDir 'manifest.json'
@@ -41,12 +61,25 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $encPath = Join-Path $BackupDir $manifest.encrypted_archive
 if (-not (Test-Path -LiteralPath $encPath)) { throw "Missing encrypted archive: $encPath" }
 
+# Verify keyed HMAC-SHA256 authenticity before decryption, then accidental-corruption SHA-256
+if (-not $manifest.hmac_sha256) {
+    throw 'Backup manifest missing hmac_sha256 authentication tag'
+}
+$actualHmac = Get-FileHmacSha256Hex -FilePath $encPath -PassFile $PassphraseFile
+if ($actualHmac -ne $manifest.hmac_sha256) {
+    throw "Encrypted backup HMAC-SHA256 verification failed: expected $($manifest.hmac_sha256), got $actualHmac"
+}
+
 $actualEncHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $encPath).Hash.ToLowerInvariant()
 if ($actualEncHash -ne $manifest.encrypted_sha256) {
     throw "Encrypted backup SHA-256 mismatch: expected $($manifest.encrypted_sha256), got $actualEncHash"
 }
 
 $openssl = Resolve-OpenSSL
+$repoRoot = Split-Path $PSScriptRoot -Parent
+if (-not $ArtifactsTargetDir) {
+    $ArtifactsTargetDir = Join-Path $repoRoot ".local/restored-$ProjectName"
+}
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ('bliss-restore-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
@@ -70,6 +103,17 @@ try {
     $actualDumpHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $dumpPath).Hash.ToLowerInvariant()
     if ($actualDumpHash -ne $manifest.dump_sha256) {
         throw "Decrypted dump SHA-256 mismatch: expected $($manifest.dump_sha256), got $actualDumpHash"
+    }
+
+    # Restore bundled config and assets to explicit target location
+    New-Item -ItemType Directory -Force -Path $ArtifactsTargetDir | Out-Null
+    foreach ($sub in @('config', 'assets')) {
+        $srcSub = Join-Path $extractDir $sub
+        if (Test-Path -LiteralPath $srcSub) {
+            $dstSub = Join-Path $ArtifactsTargetDir $sub
+            if (Test-Path -LiteralPath $dstSub) { Remove-Item -LiteralPath $dstSub -Recurse -Force }
+            Copy-Item -LiteralPath $srcSub -Destination $dstSub -Recurse -Force
+        }
     }
 
     # Ensure target DB has exact approved schema, bliss_ops.schema_ready(), and role grants
@@ -134,8 +178,10 @@ SELECT json_build_object(
 
     $sw.Stop()
     [ordered]@{
-        rto_seconds = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
-        restored    = $restored
+        rto_seconds          = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
+        snapshot_at_utc      = $manifest.snapshot_at_utc
+        artifacts_restored   = $ArtifactsTargetDir
+        restored             = $restored
     } | ConvertTo-Json -Depth 5
 } finally {
     Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
