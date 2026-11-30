@@ -534,3 +534,67 @@ func TestCounterOrderIdempotentReplayResumesUninitiatedSTK(t *testing.T) {
 		t.Fatalf("expected CompleteIdempotent to store resumed stkPush, got %q", completedBody)
 	}
 }
+
+func TestCounterOrderConcurrentClaimPreventsDuplicateSTK(t *testing.T) {
+	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
+	updateCalled := false
+	mock := &mockOrderService{
+		beginIdempFn: func(_ context.Context, key, callerScope, operation, requestHash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
+			return &orders.IdempotencyRecord{
+				Key:          key,
+				CallerScope:  callerScope,
+				Operation:    operation,
+				RequestHash:  requestHash,
+				Status:       orders.IdempotencyCompleted,
+				StatusCode:   http.StatusCreated,
+				ResponseBody: `{"order":{"id":"ord-c2"},"quote_required":false,"stkPush":null}`,
+				ResourceID:   "ord-c2",
+			}, true, nil
+		},
+		getFn: func(_ context.Context, orderID string) (*orders.Order, error) {
+			return &orders.Order{
+				ID:             orderID,
+				Channel:        "counter",
+				CustomerPhone:  "254712345678",
+				DeliveryOption: "showroom_pickup",
+				PaymentMethod:  "pay_now",
+				PaymentStatus:  orders.PaymentPending,
+				TotalKes:       2500,
+				LatestAttempt:  &orders.PaymentAttempt{ID: "att-c2", OrderID: orderID, Status: orders.AttemptCreated},
+			}, nil
+		},
+		claimAttemptFn: func(_ context.Context, _ string) (bool, error) {
+			return false, nil
+		},
+		updateAttemptFn: func(_ context.Context, _ string, _, _, _, _ string) error {
+			updateCalled = true
+			return nil
+		},
+	}
+
+	fakeProv := provider.NewFakeAdapter(provider.ModeAccept)
+	a := New(":0", time.Second, nil, service, mock, fakeProv)
+	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
+	r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+	authorizeStaff(r, cookie, csrf)
+	r.Header.Set("Idempotency-Key", "counter-race-key")
+	w := httptest.NewRecorder()
+	a.server.Handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+	}
+	if updateCalled {
+		t.Fatal("expected InitiateSTK and UpdatePaymentAttempt not to run when claim fails")
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["stkPush"] != nil {
+		t.Fatalf("expected nil stkPush when attempt already claimed, got %v", resp["stkPush"])
+	}
+	if resp["warning"] == nil || resp["warning"] == "" {
+		t.Fatalf("expected pending confirmation warning, got %v", resp["warning"])
+	}
+}
