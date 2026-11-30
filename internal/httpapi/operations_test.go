@@ -14,6 +14,7 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/delivery"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/operations"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 )
 
 func staffFixture(t *testing.T, role string) (*auth.Service, *testAuthStore, *http.Cookie, string) {
@@ -462,5 +463,74 @@ func TestCounterOrderIdempotentReplay(t *testing.T) {
 
 	if created != 1 {
 		t.Fatalf("expected one order, got %d", created)
+	}
+}
+
+func TestCounterOrderIdempotentReplayResumesUninitiatedSTK(t *testing.T) {
+	service, _, cookie, csrf := staffFixture(t, auth.RoleEmployee)
+	updatedStatus := ""
+	completedBody := ""
+	mock := &mockOrderService{
+		beginIdempFn: func(_ context.Context, key, callerScope, operation, requestHash string, _ time.Duration) (*orders.IdempotencyRecord, bool, error) {
+			return &orders.IdempotencyRecord{
+				Key:          key,
+				CallerScope:  callerScope,
+				Operation:    operation,
+				RequestHash:  requestHash,
+				Status:       orders.IdempotencyCompleted,
+				StatusCode:   http.StatusCreated,
+				ResponseBody: `{"order":{"id":"ord-c1"},"quote_required":false,"stkPush":null}`,
+				ResourceID:   "ord-c1",
+			}, true, nil
+		},
+		getFn: func(_ context.Context, orderID string) (*orders.Order, error) {
+			return &orders.Order{
+				ID:             orderID,
+				Channel:        "counter",
+				CustomerPhone:  "254712345678",
+				DeliveryOption: "showroom_pickup",
+				PaymentMethod:  "pay_now",
+				PaymentStatus:  orders.PaymentPending,
+				TotalKes:       2500,
+				LatestAttempt:  &orders.PaymentAttempt{ID: "att-c1", OrderID: orderID, Status: orders.AttemptCreated},
+			}, nil
+		},
+		updateAttemptFn: func(_ context.Context, _ string, status, _, _, _ string) error {
+			updatedStatus = status
+			return nil
+		},
+		completeIdempFn: func(_ context.Context, _, _, _ string, _ int, _ map[string]string, responseBody, _ string) error {
+			completedBody = responseBody
+			return nil
+		},
+	}
+
+	fakeProv := provider.NewFakeAdapter(provider.ModeAccept)
+	a := New(":0", time.Second, nil, service, mock, fakeProv)
+	body := `{"customer":{"phone":"0712345678"},"items":[{"id":"p1","qty":1}]}`
+	r := httptest.NewRequest(http.MethodPost, "/api/operations/counter-order", strings.NewReader(body))
+	authorizeStaff(r, cookie, csrf)
+	r.Header.Set("Idempotency-Key", "counter-crash-key")
+	w := httptest.NewRecorder()
+	a.server.Handler.ServeHTTP(w, r)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
+	}
+	if w.Header().Get("X-Idempotent-Replay") != "true" {
+		t.Fatal("expected X-Idempotent-Replay header")
+	}
+	if updatedStatus != orders.AttemptAccepted {
+		t.Fatalf("expected attempt status %s, got %q", orders.AttemptAccepted, updatedStatus)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["stkPush"] == nil {
+		t.Fatalf("expected resumed stkPush payload, got nil: %s", w.Body.String())
+	}
+	if completedBody == "" || !strings.Contains(completedBody, `"checkoutRequestId"`) {
+		t.Fatalf("expected CompleteIdempotent to store resumed stkPush, got %q", completedBody)
 	}
 }
