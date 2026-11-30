@@ -494,6 +494,35 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 				return
 			}
 			if isReplay {
+				if counter && rec.ResourceID != "" {
+					if existingOrder, getErr := orderStore.GetOrder(ctx, rec.ResourceID); getErr == nil && existingOrder != nil && existingOrder.PaymentStatus == orders.PaymentPending {
+						attempt := existingOrder.LatestAttempt
+						if attempt == nil {
+							attempt, _ = orderStore.GetLatestPaymentAttempt(ctx, existingOrder.ID)
+							existingOrder.LatestAttempt = attempt
+						}
+						if attempt != nil && attempt.Status == orders.AttemptCreated {
+							stkPushData, orderWarning := initiatePickupSTK(ctx, orderStore, paymentProv, existingOrder)
+							resumedBody := map[string]any{
+								"order":          existingOrder,
+								"quote_required": false,
+								"guest_token":    "",
+								"stkPush":        stkPushData,
+							}
+							if orderWarning != "" {
+								resumedBody["warning"] = orderWarning
+							}
+							if resumedBytes, mErr := json.Marshal(resumedBody); mErr == nil {
+								_ = orderStore.CompleteIdempotent(ctx, idempotencyKey, callerScope, "create_order", http.StatusCreated, map[string]string{"Content-Type": "application/json"}, string(resumedBytes), existingOrder.ID)
+								w.Header().Set("Content-Type", "application/json")
+								w.Header().Set("X-Idempotent-Replay", "true")
+								w.WriteHeader(http.StatusCreated)
+								_, _ = w.Write(resumedBytes)
+								return
+							}
+						}
+					}
+				}
 				// Replay cached response without leaking plaintext tokens from database.
 				// Issue a fresh guest token dynamically for the customer session if resource ID is present
 				// and the client explicitly provided an idempotency key (preventing cross-session token minting for implicit/auto keys).
@@ -556,44 +585,8 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 			var orderWarning string
 
 			isPickup := order.DeliveryOption == "pickup" || order.DeliveryOption == "showroom_pickup"
-			if (order.PaymentMethod == "pay_now" || order.PaymentMethod == "mpesa") && isPickup && paymentProv != nil && order.LatestAttempt != nil {
-				stkResp, stkErr := paymentProv.InitiateSTK(ctx, provider.STKInitiateRequest{
-					OrderID:   order.ID,
-					AttemptID: order.LatestAttempt.ID,
-					Phone:     order.CustomerPhone,
-					AmountKes: order.TotalKes,
-				})
-				if stkErr == nil && stkResp != nil {
-					telemetry.PaymentAttemptsTotal.Inc("mpesa", "accepted")
-					_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptAccepted, stkResp.TransactionID, stkResp.ReferenceID, "")
-					order.LatestAttempt.Status = orders.AttemptAccepted
-					order.LatestAttempt.ProviderTransactionID = stkResp.TransactionID
-					order.LatestAttempt.ProviderReferenceID = stkResp.ReferenceID
-					stkPushData = map[string]string{
-						"merchantRequestId":   stkResp.ReferenceID,
-						"checkoutRequestId":   stkResp.TransactionID,
-						"responseDescription": stkResp.StatusDescription,
-					}
-				} else if errors.Is(stkErr, provider.ErrProviderTimeout) {
-					telemetry.PaymentAttemptsTotal.Inc("mpesa", "timeout")
-					_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptUnknown, "", "", "provider initiation timed out")
-					order.LatestAttempt.Status = orders.AttemptUnknown
-					order.LatestAttempt.ErrorMessage = "provider initiation timed out"
-					orderWarning = "Payment confirmation is pending. Check this order before trying again."
-				} else if stkErr != nil {
-					telemetry.PaymentAttemptsTotal.Inc("mpesa", "failed")
-					_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptFailed, "", "", stkErr.Error())
-					order.LatestAttempt.Status = orders.AttemptFailed
-					order.LatestAttempt.ErrorMessage = stkErr.Error()
-					orderWarning = "Your order is saved, but the M-Pesa prompt could not be sent."
-				}
-			}
-			if isPickup && paymentProv == nil && order.LatestAttempt != nil {
-				telemetry.PaymentAttemptsTotal.Inc("mpesa", "failed")
-				_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptFailed, "", "", "Payment service is temporarily unavailable")
-				order.LatestAttempt.Status = orders.AttemptFailed
-				order.LatestAttempt.ErrorMessage = "Payment service is temporarily unavailable"
-				orderWarning = "Your order is saved. Payment service is temporarily unavailable."
+			if isPickup {
+				stkPushData, orderWarning = initiatePickupSTK(ctx, orderStore, paymentProv, order)
 			}
 
 			respData := map[string]any{
@@ -1727,4 +1720,53 @@ func (a *API) Serve(ctx context.Context, listener net.Listener, shutdownTimeout 
 		logger.Info("http_stopped")
 		return nil
 	}
+}
+
+func initiatePickupSTK(ctx context.Context, orderStore OrderService, paymentProv provider.PaymentProvider, order *orders.Order) (any, string) {
+	if order == nil || order.LatestAttempt == nil {
+		return nil, ""
+	}
+	if paymentProv == nil {
+		telemetry.PaymentAttemptsTotal.Inc("mpesa", "failed")
+		_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptFailed, "", "", "Payment service is temporarily unavailable")
+		order.LatestAttempt.Status = orders.AttemptFailed
+		order.LatestAttempt.ErrorMessage = "Payment service is temporarily unavailable"
+		return nil, "Your order is saved. Payment service is temporarily unavailable."
+	}
+	if order.PaymentMethod != "pay_now" && order.PaymentMethod != "mpesa" {
+		return nil, ""
+	}
+	stkResp, stkErr := paymentProv.InitiateSTK(ctx, provider.STKInitiateRequest{
+		OrderID:   order.ID,
+		AttemptID: order.LatestAttempt.ID,
+		Phone:     order.CustomerPhone,
+		AmountKes: order.TotalKes,
+	})
+	if stkErr == nil && stkResp != nil {
+		telemetry.PaymentAttemptsTotal.Inc("mpesa", "accepted")
+		_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptAccepted, stkResp.TransactionID, stkResp.ReferenceID, "")
+		order.LatestAttempt.Status = orders.AttemptAccepted
+		order.LatestAttempt.ProviderTransactionID = stkResp.TransactionID
+		order.LatestAttempt.ProviderReferenceID = stkResp.ReferenceID
+		return map[string]string{
+			"merchantRequestId":   stkResp.ReferenceID,
+			"checkoutRequestId":   stkResp.TransactionID,
+			"responseDescription": stkResp.StatusDescription,
+		}, ""
+	}
+	if errors.Is(stkErr, provider.ErrProviderTimeout) {
+		telemetry.PaymentAttemptsTotal.Inc("mpesa", "timeout")
+		_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptUnknown, "", "", "provider initiation timed out")
+		order.LatestAttempt.Status = orders.AttemptUnknown
+		order.LatestAttempt.ErrorMessage = "provider initiation timed out"
+		return nil, "Payment confirmation is pending. Check this order before trying again."
+	}
+	if stkErr != nil {
+		telemetry.PaymentAttemptsTotal.Inc("mpesa", "failed")
+		_ = orderStore.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, orders.AttemptFailed, "", "", stkErr.Error())
+		order.LatestAttempt.Status = orders.AttemptFailed
+		order.LatestAttempt.ErrorMessage = stkErr.Error()
+		return nil, "Your order is saved, but the M-Pesa prompt could not be sent."
+	}
+	return nil, ""
 }
