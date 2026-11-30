@@ -5,6 +5,22 @@ const { chromium } = require(
 
 const base = process.env.BLISS_WEB_URL || "http://127.0.0.1:8086";
 
+async function mockApi(context) {
+    await context.route("**/api/**", (route) => {
+        const pathname = new URL(route.request().url()).pathname;
+        if (pathname === "/api/health/live") {
+            return route.fulfill({ status: 200, json: { status: "alive" } });
+        }
+        if (pathname === "/api/catalog") {
+            return route.fulfill({ status: 200, json: { products: [] } });
+        }
+        if (pathname === "/api/auth/me") {
+            return route.fulfill({ status: 200, json: { user: null } });
+        }
+        return route.fulfill({ status: 200, json: {} });
+    });
+}
+
 async function main() {
     const browser = await chromium.launch({ headless: true });
 
@@ -12,9 +28,7 @@ async function main() {
         const context = await browser.newContext({
             serviceWorkers: "allow"
         });
-        await context.route("**/api/health/live", (route) =>
-            route.fulfill({ status: 200, json: { status: "alive" } })
-        );
+        await mockApi(context);
 
         const page = await context.newPage();
 
@@ -109,6 +123,7 @@ async function main() {
             isMobile: true,
             hasTouch: true
         });
+        await mockApi(iosContext);
 
         const iosPage = await iosContext.newPage();
         await iosPage.goto(base);
