@@ -32,7 +32,7 @@ function Invoke-Compose {
     }
 }
 
-function Get-FileHmacSha256Hex([string]$FilePath, [string]$PassFile) {
+function Get-BytesHmacSha256Hex([byte[]]$PayloadBytes, [string]$PassFile) {
     $passBytes = [IO.File]::ReadAllBytes($PassFile)
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
@@ -41,14 +41,35 @@ function Get-FileHmacSha256Hex([string]$FilePath, [string]$PassFile) {
         $sha.Dispose()
     }
     $hmac = [System.Security.Cryptography.HMACSHA256]::new($macKey)
-    $stream = [IO.File]::OpenRead($FilePath)
     try {
-        $hashBytes = $hmac.ComputeHash($stream)
+        $hashBytes = $hmac.ComputeHash($PayloadBytes)
         return ([BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
     } finally {
-        $stream.Dispose()
         $hmac.Dispose()
     }
+}
+
+function Get-ManifestCanonicalBytes($m) {
+    $baselineOrdered = [ordered]@{
+        orders_total          = [int64]$m.baseline.orders_total
+        paid_orders           = [int64]$m.baseline.paid_orders
+        paid_total_kes        = [int64]$m.baseline.paid_total_kes
+        mpesa_transactions    = [int64]$m.baseline.mpesa_transactions
+        fulfilled_orders      = [int64]$m.baseline.fulfilled_orders
+        payment_audit_records = [int64]$m.baseline.payment_audit_records
+    }
+    $canonical = [ordered]@{
+        snapshot_at_utc   = [string]$m.snapshot_at_utc
+        created_at_utc    = [string]$m.created_at_utc
+        database          = [string]$m.database
+        encrypted_archive = [string]$m.encrypted_archive
+        encrypted_sha256  = [string]$m.encrypted_sha256
+        dump_sha256       = [string]$m.dump_sha256
+        retention_days    = [int]$m.retention_days
+        baseline          = $baselineOrdered
+    }
+    $json = $canonical | ConvertTo-Json -Depth 10 -Compress
+    return [Text.UTF8Encoding]::new($false).GetBytes($json)
 }
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -61,13 +82,13 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $encPath = Join-Path $BackupDir $manifest.encrypted_archive
 if (-not (Test-Path -LiteralPath $encPath)) { throw "Missing encrypted archive: $encPath" }
 
-# Verify keyed HMAC-SHA256 authenticity before decryption, then accidental-corruption SHA-256
+# Verify keyed HMAC-SHA256 over canonical manifest metadata (which binds snapshot_at_utc, baseline, and encrypted_sha256), then verify ciphertext SHA-256
 if (-not $manifest.hmac_sha256) {
     throw 'Backup manifest missing hmac_sha256 authentication tag'
 }
-$actualHmac = Get-FileHmacSha256Hex -FilePath $encPath -PassFile $PassphraseFile
+$actualHmac = Get-BytesHmacSha256Hex -PayloadBytes (Get-ManifestCanonicalBytes $manifest) -PassFile $PassphraseFile
 if ($actualHmac -ne $manifest.hmac_sha256) {
-    throw "Encrypted backup HMAC-SHA256 verification failed: expected $($manifest.hmac_sha256), got $actualHmac"
+    throw "Backup manifest HMAC-SHA256 verification failed: expected $($manifest.hmac_sha256), got $actualHmac"
 }
 
 $actualEncHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $encPath).Hash.ToLowerInvariant()
