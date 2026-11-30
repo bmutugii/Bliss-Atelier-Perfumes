@@ -18,15 +18,35 @@ const (
 // RetentionSummary reports counts affected by a retention enforcement run.
 type RetentionSummary struct {
 	OrdersScrubbed       int64 `json:"ordersScrubbed"`
+	AttemptsScrubbed     int64 `json:"attemptsScrubbed"`
+	ExceptionsScrubbed   int64 `json:"exceptionsScrubbed"`
 	AdminAuditLogsPurged int64 `json:"adminAuditLogsPurged"`
 	ExpiredKeysPurged    int64 `json:"expiredKeysPurged"`
 }
 
+const eligibleRetentionOrdersFilter = `
+	(f.status IN ('fulfilled', 'cancelled') OR o."paymentStatus" IN ('EXPIRED', 'FAILED'))
+	AND COALESCE(f.updated_at, o."updatedAt") <= $2
+	AND NOT EXISTS (
+		SELECT 1 FROM public.payment_exception e
+		WHERE e.order_id = o.id AND e.status = 'open'
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM public.exchange_request x
+		WHERE x.order_id = o.id AND x.status IN ('requested', 'inspected', 'approved')
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM public.payment_attempt a
+		WHERE a.order_id = o.id AND a.status IN ('created', 'initiating', 'accepted', 'unknown')
+	)
+`
+
 // ApplyRetentionPolicy enforces R01 data-lifecycle rules in a single transaction:
-// - Scrubs operational customer contact/location fields 90 days after completion,
-//   excluding orders with open payment exceptions, active exchanges, or unresolved attempts.
-// - Preserves financial ledger/receipt/order-total records for the 7-year retention window.
-// - Purges admin_audit_log entries older than 12 months and stale expired idempotency keys.
+//   - Scrubs operational customer contact/location fields on Order, payment_attempt.phone,
+//     and payment_exception.customer_phone 90 days after completion, excluding orders with
+//     open payment exceptions, active exchanges, or unresolved attempts.
+//   - Preserves financial ledger/receipt/order-total records for the 7-year retention window.
+//   - Purges admin_audit_log entries older than 12 months and stale expired idempotency keys.
 func (s *Store) ApplyRetentionPolicy(ctx context.Context, now time.Time) (RetentionSummary, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -51,26 +71,46 @@ func (s *Store) ApplyRetentionPolicy(ctx context.Context, now time.Time) (Retent
 		    notes = NULL
 		FROM public.order_fulfillment f
 		WHERE f.order_id = o.id
-		  AND (f.status IN ('fulfilled', 'cancelled') OR o."paymentStatus" IN ('EXPIRED', 'FAILED'))
-		  AND COALESCE(f.updated_at, o."updatedAt") <= $2
 		  AND (o."customerName" <> $1 OR o."customerPhone" <> $1 OR o."deliveryLocation" <> $1 OR o.notes IS NOT NULL)
-		  AND NOT EXISTS (
-		      SELECT 1 FROM public.payment_exception e
-		      WHERE e.order_id = o.id AND e.status = 'open'
-		  )
-		  AND NOT EXISTS (
-		      SELECT 1 FROM public.exchange_request x
-		      WHERE x.order_id = o.id AND x.status IN ('requested', 'inspected', 'approved')
-		  )
-		  AND NOT EXISTS (
-		      SELECT 1 FROM public.payment_attempt a
-		      WHERE a.order_id = o.id AND a.status IN ('created', 'initiating', 'accepted', 'unknown')
-		  )
-	`, RedactedPlaceholder, contactCutoff)
+		  AND `+eligibleRetentionOrdersFilter, RedactedPlaceholder, contactCutoff)
 	if err != nil {
 		return RetentionSummary{}, fmt.Errorf("scrub expired operational contact data: %w", err)
 	}
 	summary.OrdersScrubbed = tag.RowsAffected()
+
+	attTag, err := tx.Exec(ctx, `
+		UPDATE public.payment_attempt pa
+		SET phone = $1
+		FROM public."Order" o
+		JOIN public.order_fulfillment f ON f.order_id = o.id
+		WHERE pa.order_id = o.id
+		  AND pa.phone <> $1
+		  AND `+eligibleRetentionOrdersFilter, RedactedPlaceholder, contactCutoff)
+	if err != nil {
+		return RetentionSummary{}, fmt.Errorf("scrub expired payment attempt phones: %w", err)
+	}
+	summary.AttemptsScrubbed = attTag.RowsAffected()
+
+	excTag, err := tx.Exec(ctx, `
+		UPDATE public.payment_exception pe
+		SET customer_phone = $1
+		WHERE pe.status IN ('resolved', 'dismissed')
+		  AND pe.customer_phone IS NOT NULL
+		  AND pe.customer_phone <> $1
+		  AND (
+		      (pe.order_id IS NULL AND pe.updated_at <= $2)
+		      OR EXISTS (
+		          SELECT 1
+		          FROM public."Order" o
+		          JOIN public.order_fulfillment f ON f.order_id = o.id
+		          WHERE o.id = pe.order_id
+		            AND `+eligibleRetentionOrdersFilter+`
+		      )
+		  )`, RedactedPlaceholder, contactCutoff)
+	if err != nil {
+		return RetentionSummary{}, fmt.Errorf("scrub expired payment exception phones: %w", err)
+	}
+	summary.ExceptionsScrubbed = excTag.RowsAffected()
 
 	auditTag, err := tx.Exec(ctx, `DELETE FROM public.admin_audit_log WHERE created_at <= $1`, auditCutoff)
 	if err != nil {
