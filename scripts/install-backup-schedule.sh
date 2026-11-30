@@ -65,12 +65,22 @@ if [[ "${ACTION}" == "status" ]]; then
     UNIT_FILE="${SYSTEMD_DIR}/${SERVICE_NAME}.service"
     TIMER_FILE="${SYSTEMD_DIR}/${SERVICE_NAME}.timer"
     if [[ ! -f "${UNIT_FILE}" || ! -f "${TIMER_FILE}" ]]; then
-      printf '{"service":"%s","mode":"systemd","installed":false}\n' "${SERVICE_NAME}"
+      printf '{"service":"%s","mode":"systemd","installed":false,"enabled":"missing","active":"inactive"}\n' "${SERVICE_NAME}"
       exit 0
+    fi
+    ENABLED_STATE="unavailable"
+    ACTIVE_STATE="unavailable"
+    if command -v systemctl >/dev/null 2>&1; then
+      ENABLED_STATE="$(systemctl is-enabled "${SERVICE_NAME}.timer" 2>/dev/null || true)"
+      ACTIVE_STATE="$(systemctl is-active "${SERVICE_NAME}.timer" 2>/dev/null || true)"
+    fi
+    IS_INSTALLED="false"
+    if [[ "${ENABLED_STATE}" == "enabled" && "${ACTIVE_STATE}" == "active" ]]; then
+      IS_INSTALLED="true"
     fi
     USER_VAL="$(sed -n 's/^User=//p' "${UNIT_FILE}" | head -n 1)"
     CAL_VAL="$(sed -n 's/^OnCalendar=//p' "${TIMER_FILE}" | head -n 1)"
-    printf '{"service":"%s","mode":"systemd","installed":true,"principal_user":"%s","unattended":true,"schedule":"%s","unit_file":"%s"}\n' "${SERVICE_NAME}" "${USER_VAL}" "${CAL_VAL}" "${TIMER_FILE}"
+    printf '{"service":"%s","mode":"systemd","installed":%s,"enabled":"%s","active":"%s","principal_user":"%s","unattended":%s,"schedule":"%s","unit_file":"%s"}\n' "${SERVICE_NAME}" "${IS_INSTALLED}" "${ENABLED_STATE}" "${ACTIVE_STATE}" "${USER_VAL}" "${IS_INSTALLED}" "${CAL_VAL}" "${TIMER_FILE}"
   else
     if [[ ! -f "${CRON_FILE}" ]]; then
       printf '{"service":"%s","mode":"cron","installed":false}\n' "${SERVICE_NAME}"
@@ -134,6 +144,11 @@ fi
 CMD="bash \"${BACKUP_SCRIPT}\" --project-name \"${PROJECT_NAME}\" --backup-root \"${BACKUP_ROOT}\" --passphrase-file \"${PASSPHRASE_FILE}\" --repo-root \"${REPO_ROOT}\""
 
 if [[ "${MODE}" == "systemd" ]]; then
+  if ! command -v systemctl >/dev/null 2>&1; then
+    echo "systemctl is required for --mode systemd; use --mode cron on non-systemd hosts" >&2
+    exit 1
+  fi
+
   mkdir -p "${SYSTEMD_DIR}"
   cat >"${SYSTEMD_DIR}/${SERVICE_NAME}.service" <<EOF
 [Unit]
@@ -160,12 +175,14 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
-  if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
-    systemctl daemon-reload
-    systemctl enable --now "${SERVICE_NAME}.timer"
+  systemctl daemon-reload
+  systemctl enable --now "${SERVICE_NAME}.timer"
+  if ! systemctl is-enabled --quiet "${SERVICE_NAME}.timer" || ! systemctl is-active --quiet "${SERVICE_NAME}.timer"; then
+    echo "Failed to enable or activate ${SERVICE_NAME}.timer" >&2
+    exit 1
   fi
 
-  printf '{"service":"%s","mode":"systemd","installed":true,"principal_user":"%s","unattended":true,"schedule":"daily at %s"}\n' "${SERVICE_NAME}" "${RUN_USER}" "${AT_TIME}"
+  printf '{"service":"%s","mode":"systemd","installed":true,"enabled":"enabled","active":"active","principal_user":"%s","unattended":true,"schedule":"daily at %s"}\n' "${SERVICE_NAME}" "${RUN_USER}" "${AT_TIME}"
 else
   mkdir -p "$(dirname "${CRON_FILE}")"
   if [[ "${CRON_LAYOUT}" == "busybox" ]]; then
