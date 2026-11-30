@@ -369,16 +369,18 @@
         ) ||
         ["failed", "cancelled", "expired"].includes(attempt.status)
       ) {
-        stopCounterPolling();
+        const attemptTerminal = ["failed", "cancelled", "expired"].includes(attempt.status);
         counterState(
           attempt.errorMessage ||
             "The M-Pesa request did not complete. Confirm with the customer before retrying.",
           "error",
         );
-        $("counterRetry").hidden = status.paymentStatus !== "PENDING" || !["failed", "cancelled", "expired"].includes(attempt.status) || attempt.errorMessage === "Initiation timed out before provider transaction ID was established";
-        $("counterNewSale").hidden = !["FAILED", "EXPIRED"].includes(status.paymentStatus);
+        $("counterRetry").hidden = status.paymentStatus !== "PENDING" || !attemptTerminal || attempt.errorMessage === "Initiation timed out before provider transaction ID was established";
+        $("counterNewSale").hidden = !(["FAILED", "EXPIRED"].includes(status.paymentStatus) || (status.paymentStatus === "PENDING" && attemptTerminal));
         if (["PENDING", "RESOLUTION_REQUIRED"].includes(status.paymentStatus)) {
           counterPollTimer = setTimeout(pollCounterPayment, 2000);
+        } else {
+          stopCounterPolling();
         }
         return;
       }
