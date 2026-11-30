@@ -9,9 +9,9 @@
 
 | Asset | Source | Off-Volume Target | Encryption & Integrity | Retention |
 |---|---|---|---|---|
-| PostgreSQL database | `pg_dump --format=custom --no-owner --no-privileges` | `BLISS_BACKUP_DIR/backup-<UTC>/bundle.tar.gz.enc` | AES-256-CBC + PBKDF2 (`openssl`), SHA-256 in `manifest.json` | Rolling 30 days |
-| Runtime configuration | `compose.staging.yaml`, `infra/docker/Caddyfile`, `docs/templates/opening-stock.json` | Bundled inside `bundle.tar.gz.enc` (excluding plaintext secret files) | AES-256-CBC + PBKDF2 | Rolling 30 days |
-| Catalog/media assets | `web/static` (and persistent media directory when configured) | Bundled inside `bundle.tar.gz.enc` | AES-256-CBC + PBKDF2 | Rolling 30 days |
+| PostgreSQL database | `pg_dump --format=custom --schema=public --snapshot=<id>` | `BLISS_BACKUP_DIR/backup-<UTC>/bundle.tar.gz.enc` | AES-256-CBC + PBKDF2 (`openssl`) + keyed HMAC-SHA256 & SHA-256 in `manifest.json` | Rolling 30 days |
+| Runtime configuration | `compose.staging.yaml`, `infra/docker/Caddyfile`, `docs/templates/opening-stock.json` | Bundled inside `bundle.tar.gz.enc` (excluding plaintext secret files) | AES-256-CBC + PBKDF2 + keyed HMAC-SHA256 | Rolling 30 days |
+| Catalog/media assets | `web/static` (and persistent media directory when configured) | Bundled inside `bundle.tar.gz.enc` | AES-256-CBC + PBKDF2 + keyed HMAC-SHA256 | Rolling 30 days |
 
 **RPO / RTO Baseline (Single-Node Logical Backup):**
 - **Target RPO:** 24 hours (daily scheduled dump), paired with post-backup provider payment reconciliation for transactions settled after the last dump.
@@ -43,17 +43,19 @@ The script removes all unencrypted `.dump` and `.tar.gz` intermediates before ex
      -PassphraseFile <path-to-backup-passphrase> `
      -ComposeFile compose.staging.yaml `
      -ProjectName <isolated-project> `
+     -ArtifactsTargetDir <restored-config-and-assets-dir> `
      -ApplyRetention $true
    ```
-   This verifies `encrypted_sha256` and `dump_sha256` against `manifest.json`, restores `database.dump` (`--clean --if-exists --exit-on-error`), runs `migrate`, executes `devstack apply-retention`, and verifies pre-backup counts and KES totals.
+   This verifies the keyed `hmac_sha256` and `encrypted_sha256` / `dump_sha256` against `manifest.json` before decryption, restores `config/` and `assets/` to `-ArtifactsTargetDir`, initializes the schema via `migrate`, restores `database.dump` (`--data-only --disable-triggers --exit-on-error`), executes `devstack apply-retention`, and verifies pre-backup counts and KES totals.
 
-2. **Reapply data-lifecycle retention (automatic in `Restore-BlissRecovery.ps1`):**
-   - `devstack apply-retention` scrubs `customerName`, `customerPhone`, `deliveryLocation`, and `notes` to `[redacted]` / `NULL` on completed/expired/cancelled orders older than **90 days**, excluding orders with open `payment_exception`, active `exchange_request`, or unresolved `payment_attempt` rows.
+2. **Reapply data-lifecycle retention (automatic in `worker` & `Restore-BlissRecovery.ps1`):**
+   - In normal runtime operation, `cmd/worker` executes `ApplyRetentionPolicy` on startup and every hour (`retention_sweep_completed`). `devstack apply-retention` also runs automatically during `Restore-BlissRecovery.ps1`.
+   - Scrubs `Order` (`customerName`, `customerPhone`, `deliveryLocation`, `notes`), `payment_attempt.phone`, and resolved/dismissed `payment_exception.customer_phone` to `[redacted]` / `NULL` on completed/expired/cancelled orders older than **90 days**, excluding orders with open `payment_exception`, active `exchange_request`, or unresolved `payment_attempt` rows.
    - Financial facts (`totalKes`, `order_item`, `MpesaTransaction`, `payment_audit_ledger`, `stock_entry`) are preserved for **7 years**.
    - `admin_audit_log` rows older than **12 months** and expired `idempotency_key` rows (`> 7 days` past expiry) are purged.
 
 3. **Reconcile post-backup payments against provider evidence:**
-   - Query NCBA / Daraja settlement statements or `QuerySTK` / `QueryReceipt` for the window `[backup.created_at_utc, restore_time_utc]`.
+   - Query NCBA / Daraja settlement statements or `QuerySTK` / `QueryReceipt` for the window `[manifest.snapshot_at_utc, restore_time_utc]`.
    - For orders created before backup (`PENDING` in restored DB) and settled after backup: settle via `POST /api/admin/payments/manual-settlement` (Owner-authenticated) or automated reconciler so `Order.paymentStatus = 'PAID'`, `MpesaTransaction` receipt, committed `stock_reservation`, and `payment_audit_ledger` are recorded without issuing duplicate STK prompts.
    - For orders both created and paid *after* the backup (missing from the restored snapshot): record an incident, reconstruct the order/settlement from provider evidence, and notify the customer/operations owner.
 
