@@ -3,6 +3,7 @@ package process
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
 )
 
 func TestConfigFailsWithoutSecretDisclosure(t *testing.T) {
@@ -83,5 +86,31 @@ func TestWorkerMetricsServer(t *testing.T) {
 	_ = resp.Body.Close()
 	if !strings.Contains(string(body), "http_requests_total") && !strings.Contains(string(body), "unresolved_payments_gauge") {
 		t.Fatalf("metrics response missing expected telemetry counters: %s", string(body))
+	}
+}
+
+type mockRetentionStore struct {
+	summary orders.RetentionSummary
+	err     error
+}
+
+func (m mockRetentionStore) ApplyRetentionPolicy(context.Context, time.Time) (orders.RetentionSummary, error) {
+	return m.summary, m.err
+}
+
+func TestRunRetentionSweep(t *testing.T) {
+	var log bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&log, nil))
+	runRetentionSweep(context.Background(), mockRetentionStore{
+		summary: orders.RetentionSummary{OrdersScrubbed: 2, AttemptsScrubbed: 3, ExceptionsScrubbed: 1},
+	}, logger)
+	if !strings.Contains(log.String(), "retention_sweep_completed") {
+		t.Fatalf("expected retention_sweep_completed log, got: %s", log.String())
+	}
+
+	log.Reset()
+	runRetentionSweep(context.Background(), mockRetentionStore{err: errors.New("db down")}, logger)
+	if !strings.Contains(log.String(), "retention_sweep_failed") {
+		t.Fatalf("expected retention_sweep_failed log, got: %s", log.String())
 	}
 }

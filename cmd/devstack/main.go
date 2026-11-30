@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/config"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/database"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/migration"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -220,6 +222,31 @@ func migrate() error {
 	return nil
 }
 
+func applyRetention() error {
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pool, err := database.Open(ctx, cfg.DatabaseURL, 2, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	store := &orders.Store{Pool: pool}
+	summary, err := store.ApplyRetentionPolicy(ctx, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(summary)
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(b))
+	return nil
+}
+
 func main() {
 	var err error
 	if (len(os.Args) == 2 || len(os.Args) == 3) && os.Args[1] == "secrets" {
@@ -237,6 +264,8 @@ func main() {
 		err = checkProvider()
 	} else if len(os.Args) == 2 && os.Args[1] == "migrate" {
 		err = migrate()
+	} else if len(os.Args) == 2 && os.Args[1] == "apply-retention" {
+		err = applyRetention()
 	} else if len(os.Args) >= 2 && os.Args[1] == "responder" {
 		addr := ":9099"
 		if len(os.Args) >= 3 && strings.TrimSpace(os.Args[2]) != "" {
@@ -254,7 +283,7 @@ func main() {
 		defer stop()
 		err = telemetry.RunResponder(ctx, addr, token)
 	} else {
-		err = errors.New("usage: devstack secrets [DIRECTORY] | migrate | provider-check | audit-image ARCHIVE DIRECTORY | responder [ADDR]")
+		err = errors.New("usage: devstack secrets [DIRECTORY] | migrate | apply-retention | provider-check | audit-image ARCHIVE DIRECTORY | responder [ADDR]")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
