@@ -122,6 +122,14 @@ If a specific event fails repeatedly with `retry_count >= 5`:
    WHERE id = '<CORRUPTED_ID>';
    "
    ```
+3. If the failure was transient or fixed by a deploy and the quarantined/exhausted event should be reprocessed, reset its status and retry count:
+   ```bash
+   docker compose exec db psql -U bliss_admin -d bliss_dev -c "
+   UPDATE public.outbox_event
+   SET status = 'pending', retry_count = 0, error_message = NULL, updated_at = now()
+   WHERE id = '<RECOVERABLE_ID>';
+   "
+   ```
 
 ---
 
