@@ -324,7 +324,7 @@ func (s *Store) BackfillToOutbox(ctx context.Context) (int64, error) {
 				'totalKes', o."totalKes",
 				'itemCount', coalesce(jsonb_array_length(o.items), 0),
 				'items', '[]'::jsonb,
-				'createdAt', o."updatedAt" AT TIME ZONE 'UTC'
+				'createdAt', to_char(o."updatedAt", 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 			),
 			'kafka',
 			'pending',
@@ -358,7 +358,7 @@ func (s *Store) BackfillToOutbox(ctx context.Context) (int64, error) {
 				'productRevenueKes', o."totalKes",
 				'transportMerchantKes', coalesce((SELECT sum(dq.amount_kes) FROM public.delivery_quote dq WHERE dq.order_id = o.id AND dq.status = 'accepted' AND dq.fee_recipient = 'merchant'), 0),
 				'transportCourierKes', coalesce((SELECT sum(dq.amount_kes) FROM public.delivery_quote dq WHERE dq.order_id = o.id AND dq.status = 'accepted' AND dq.fee_recipient = 'courier'), 0),
-				'paidAt', o."updatedAt" AT TIME ZONE 'UTC'
+				'paidAt', to_char(o."updatedAt", 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 			),
 			'kafka',
 			'pending',
@@ -391,7 +391,7 @@ func (s *Store) BackfillToOutbox(ctx context.Context) (int64, error) {
 				'orderId', er.order_id,
 				'currency', 'KES',
 				'priceDifferenceKes', er.price_difference_kes,
-				'completedAt', er.completed_at AT TIME ZONE 'UTC'
+				'completedAt', to_char(er.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 			),
 			'kafka',
 			'pending',
@@ -425,7 +425,7 @@ func (s *Store) BackfillToOutbox(ctx context.Context) (int64, error) {
 				'action', pal.action,
 				'currency', 'KES',
 				'amountKes', pal.amount_kes,
-				'recordedAt', pal.created_at AT TIME ZONE 'UTC'
+				'recordedAt', to_char(pal.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 			),
 			'kafka',
 			'pending',
