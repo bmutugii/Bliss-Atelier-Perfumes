@@ -97,6 +97,7 @@ The script removes all unencrypted `.dump` and `.tar.gz` intermediates before ex
    - Query NCBA / Daraja settlement statements or `QuerySTK` / `QueryReceipt` for the window `[manifest.snapshot_at_utc, restore_time_utc]`.
    - For orders created before backup (`PENDING` in restored DB) and settled after backup: settle via `POST /api/admin/payments/manual-settlement` (Owner-authenticated) or automated reconciler so `Order.paymentStatus = 'PAID'`, `MpesaTransaction` receipt, committed `stock_reservation`, and `payment_audit_ledger` are recorded without issuing duplicate STK prompts.
    - For orders both created and paid *after* the backup (missing from the restored snapshot): record an incident, reconstruct the order/settlement from provider evidence, and notify the customer/operations owner.
+   - For orders created *after* the backup that have no settled payment (including before an incompatible-migration rollback): preserve/export the pre-restore `Order`, `order_item`, `delivery_quote`, and `payment_attempt` records from the outgoing database before decommissioning it, verify no late provider settlement arrived, and coordinate with the operations owner to notify affected customers and handle any follow-up order recreation or closure before reopening traffic.
 
 ---
 
