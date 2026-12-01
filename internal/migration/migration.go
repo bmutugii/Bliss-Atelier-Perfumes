@@ -36,8 +36,12 @@ type step struct {
 }
 
 func schemaFileForVersion(version int) string {
+	const latestSchemaVersion = 17
 	if version <= 1 {
 		return "schema.json"
+	}
+	if version >= latestSchemaVersion {
+		version = latestSchemaVersion
 	}
 	return fmt.Sprintf("schema-v%d.json", version)
 }
