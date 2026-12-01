@@ -208,3 +208,31 @@ func TestGoogleOIDCConfiguration(t *testing.T) {
 		t.Errorf("unexpected bootstrap owner email: %s", c.BootstrapOwnerEmail)
 	}
 }
+
+func TestMockGoogleClientIDRequiresLocalDev(t *testing.T) {
+	if _, err := Load(func(k string) string {
+		if k == "GO_GOOGLE_CLIENT_ID" {
+			return "mock"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("expected GO_GOOGLE_CLIENT_ID=mock without BLISS_LOCAL_DEV=1 to fail")
+	}
+
+	cfg, err := Load(func(k string) string {
+		switch k {
+		case "GO_GOOGLE_CLIENT_ID":
+			return "mock"
+		case "BLISS_LOCAL_DEV":
+			return "1"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("expected mock client ID with BLISS_LOCAL_DEV=1 to succeed, got: %v", err)
+	}
+	if !cfg.LocalDev || cfg.GoogleClientID != "mock" {
+		t.Fatalf("unexpected config: LocalDev=%v GoogleClientID=%q", cfg.LocalDev, cfg.GoogleClientID)
+	}
+}
