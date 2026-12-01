@@ -13,7 +13,7 @@ data:
                 sleep 0.2
             done
             if [ -f /docker-entrypoint-initdb.d/10-roles.sh ]; then
-                sh /docker-entrypoint-initdb.d/10-roles.sh >/dev/null 2>&1 || true
+                sh /docker-entrypoint-initdb.d/10-roles.sh >/dev/null || echo "role reconciliation failed" >&2
             fi
         ) &
     fi

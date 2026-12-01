@@ -76,7 +76,7 @@ docker compose --profile observability logs worker --tail=100 | grep -E "consume
      ```bash
      # Move quarantined dead letters directly from DLQ back to notifications queue
      docker compose --profile observability exec rabbitmq rabbitmqctl set_parameter shovel dlq-recovery \
-       '{"src-uri": "amqp://", "src-queue": "bliss.notifications.v1.dead", "dest-uri": "amqp://", "dest-queue": "bliss.notifications.v1", "src-delete-after": "queue-length"}'
+       '{"src-uri": "amqp://bliss:<rabbitmq_password>@127.0.0.1:5672/", "src-queue": "bliss.notifications.v1.dead", "dest-uri": "amqp://bliss:<rabbitmq_password>@127.0.0.1:5672/", "dest-queue": "bliss.notifications.v1", "src-delete-after": "queue-length"}'
      ```
      > [!NOTE]
      > Directing replay to `dest-queue: "bliss.notifications.v1"` bypasses the `bliss.events.v1` topic exchange, avoiding the `dead.*` routing key binding that would otherwise loop `dead.notifications` straight back into the DLQ. Setting `src-delete-after: "queue-length"` instructs RabbitMQ to shovel all currently quarantined messages and then automatically delete the shovel definition once drained.

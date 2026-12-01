@@ -67,6 +67,7 @@ services:
     <<: *app
     networks: [edge, private]
     environment:
+      BLISS_LOCAL_DEV: "1"
       GO_HTTP_ADDR: 0.0.0.0:5001
       GO_DATABASE_URL_FILE: /run/secrets/runtime_url
       GO_REQUIRE_SCHEMA: "true"

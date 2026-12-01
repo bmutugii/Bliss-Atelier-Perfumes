@@ -107,6 +107,9 @@ func secrets(directory string) error {
 		values["drill_responder_token"] = hex.EncodeToString(b)
 	}
 	if _, ok := values["rabbitmq_password"]; !ok {
+		if _, hasURL := values["rabbitmq_url"]; hasURL {
+			return errors.New("partial local credentials exist: rabbitmq_url is present without rabbitmq_password")
+		}
 		b := make([]byte, 32)
 		if _, err := rand.Read(b); err != nil {
 			return err
