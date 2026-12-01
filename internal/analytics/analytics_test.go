@@ -17,7 +17,6 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/auth"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/migration"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/outbox"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reports"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -303,6 +302,19 @@ func TestAnalyticsReplay_ReproducesR22TotalsAndKafkaOutageIsolation(t *testing.T
 		t.Fatalf("expected 3 pending kafka outbox events, got %d (err=%v)", pendingCount, err)
 	}
 
+	recs, err := outboxStore.FetchPending(ctx, 10, outbox.DestinationKafka)
+	if err != nil {
+		t.Fatalf("fetch pending: %v", err)
+	}
+	envelopes := make([]events.Envelope, 0, len(recs))
+	for _, rec := range recs {
+		envelopes = append(envelopes, events.Envelope{
+			EventID: rec.ID, EventType: rec.EventType, SchemaVersion: rec.SchemaVersion,
+			OccurredAt: rec.CreatedAt, AggregateID: rec.AggregateID, AggregateVersion: rec.AggregateVersion,
+			CorrelationID: rec.CorrelationID, Payload: rec.Payload,
+		})
+	}
+
 	if brokersEnv := os.Getenv("GO_TEST_KAFKA_BROKERS"); brokersEnv != "" {
 		brokers := strings.Split(brokersEnv, ",")
 		topic := fmt.Sprintf("bliss.analytics.test.%d", now.UnixNano())
@@ -314,18 +326,9 @@ func TestAnalyticsReplay_ReproducesR22TotalsAndKafkaOutageIsolation(t *testing.T
 			t.Fatalf("new producer: %v", err)
 		}
 		defer prod.Close()
-		recs, err := outboxStore.FetchPending(ctx, 10, outbox.DestinationKafka)
-		if err != nil {
-			t.Fatalf("fetch pending: %v", err)
-		}
-		for _, rec := range recs {
-			env := events.Envelope{
-				EventID: rec.ID, EventType: rec.EventType, SchemaVersion: rec.SchemaVersion,
-				OccurredAt: rec.CreatedAt, AggregateID: rec.AggregateID, AggregateVersion: rec.AggregateVersion,
-				CorrelationID: rec.CorrelationID, Payload: rec.Payload,
-			}
+		for _, env := range envelopes {
 			body, _ := json.Marshal(env)
-			if err := prod.Publish(ctx, rec.EventType, rec.ID, body); err != nil {
+			if err := prod.Publish(ctx, env.EventType, env.EventID, body); err != nil {
 				t.Fatalf("kafka publish: %v", err)
 			}
 		}
@@ -335,17 +338,7 @@ func TestAnalyticsReplay_ReproducesR22TotalsAndKafkaOutageIsolation(t *testing.T
 			t.Fatalf("replay expected 3 events, got %d (err=%v)", replayed, err)
 		}
 	} else {
-		ePaid, _ := events.NewEvent(events.TypeAnalyticsOrderPaid, orderID, 2, "corr-r25", events.AnalyticsOrderPaidPayload{
-			OrderID: orderID, Currency: events.CurrencyKES, ProductRevenueKes: 4200,
-			TransportMerchantKes: 350, TransportCourierKes: 450, PaidAt: now,
-		})
-		eExch, _ := events.NewEvent(events.TypeAnalyticsExchangeCompleted, orderID, 1, "corr-r25", events.AnalyticsExchangeCompletedPayload{
-			ExchangeID: exchID, OrderID: orderID, Currency: events.CurrencyKES, PriceDifferenceKes: 600, CompletedAt: now,
-		})
-		eCorr, _ := events.NewEvent(events.TypeAnalyticsPaymentCorrection, orderID, 1, "corr-r25", events.AnalyticsPaymentCorrectionPayload{
-			AuditID: auditID, OrderID: orderID, Action: orders.AuditActionManualSettlement, Currency: events.CurrencyKES, AmountKes: 4200, RecordedAt: now,
-		})
-		for idx, ev := range []events.Envelope{ePaid, eExch, eCorr} {
+		for idx, ev := range envelopes {
 			body, _ := json.Marshal(ev)
 			if _, err := store.ApplyEvent(ctx, DefaultTopic, 0, int64(idx), body); err != nil {
 				t.Fatalf("apply %s: %v", ev.EventType, err)
