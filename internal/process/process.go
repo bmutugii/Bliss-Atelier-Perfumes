@@ -125,6 +125,9 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		authStore := auth.NewPGStore(pool)
 		var verifier auth.OIDCVerifier
 		if cfg.GoogleClientID == "mock" {
+			if !cfg.LocalDev {
+				return errors.New("mock OIDC verifier requires BLISS_LOCAL_DEV=1")
+			}
 			verifier = auth.NewMockOIDCVerifier()
 		} else if cfg.GoogleClientID != "" && cfg.GoogleClientSecret != "" {
 			var vErr error
