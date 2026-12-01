@@ -122,14 +122,24 @@ If a specific event fails repeatedly with `retry_count >= 5`:
    WHERE id = '<CORRUPTED_ID>';
    "
    ```
-3. If the failure was transient or fixed by a deploy and the quarantined/exhausted event should be reprocessed, reset its status and retry count:
+3. If the failure was transient or fixed by a deploy and the quarantined/exhausted event should be reprocessed, first check whether any newer event (`aggregate_version` / `created_at`) for the same `aggregate_id` has already been `published` (to preserve per-aggregate ordering):
    ```bash
    docker compose exec db psql -U bliss_admin -d bliss_dev -c "
-   UPDATE public.outbox_event
-   SET status = 'pending', retry_count = 0, error_message = NULL, updated_at = now()
-   WHERE id = '<RECOVERABLE_ID>';
+   SELECT id, aggregate_id, aggregate_version, event_type, status, created_at
+   FROM public.outbox_event
+   WHERE aggregate_id = '<AGGREGATE_ID>'
+   ORDER BY aggregate_version ASC, created_at ASC;
    "
    ```
+   - If a newer event for that `aggregate_id` is already `published`, do **not** reset the older event out of order; coordinate aggregate state recovery with engineering/operations first.
+   - Only if no newer event has been published for that `aggregate_id`, reset its status and retry count:
+     ```bash
+     docker compose exec db psql -U bliss_admin -d bliss_dev -c "
+     UPDATE public.outbox_event
+     SET status = 'pending', retry_count = 0, error_message = NULL, updated_at = now()
+     WHERE id = '<RECOVERABLE_ID>';
+     "
+     ```
 
 ---
 
