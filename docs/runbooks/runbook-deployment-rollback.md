@@ -27,7 +27,7 @@ Covers promoting verified CI container images to staging/production (`compose.st
    ```
    `api` drains in-flight requests (`stop_grace_period: 20s`) before stopping; `migrate` must exit `0` before `api` starts.
 2. **Rollback (vN+1 → vN):**
-   Re-pin `BLISS_BACKEND_IMAGE` and `BLISS_FRONTEND_IMAGE` to the previous verified `@sha256:<vN>` digest (do **not** run destructive down-migrations; forward-only SQL migrations remain compatible with vN):
+   First confirm `bliss_schema_migrations` contains no destructive/incompatible changes for `vN` (forward-only additive SQL migrations remain compatible with `vN`; otherwise execute `runbook-backup-restore-rotation.md` instead of an image rollback), then re-pin `BLISS_BACKEND_IMAGE` and `BLISS_FRONTEND_IMAGE` to the previous verified `@sha256:<vN>` digest:
    ```bash
    export BLISS_BACKEND_IMAGE=ghcr.io/<owner>/bliss-backend@sha256:<vN>
    export BLISS_FRONTEND_IMAGE=ghcr.io/<owner>/bliss-frontend@sha256:<vN>
