@@ -60,6 +60,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-BackupSche
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Backup-BlissRecovery.ps1 `
   -ComposeFile compose.staging.yaml `
   -ProjectName <project> `
+  -DbName <database> `
   -BackupRoot <off-volume-dir> `
   -PassphraseFile <path-to-backup-passphrase>
 ```
@@ -80,6 +81,7 @@ The script removes all unencrypted `.dump` and `.tar.gz` intermediates before ex
      -PassphraseFile <path-to-backup-passphrase> `
      -ComposeFile compose.staging.yaml `
      -ProjectName <isolated-project> `
+     -DbName <database> `
      -ArtifactsTargetDir <restored-config-and-assets-dir> `
      -ApplyRetention $true
    ```
