@@ -56,6 +56,7 @@ type Config struct {
 	GoogleClientSecret  string
 	GoogleRedirectURL   string
 	BootstrapOwnerEmail string
+	LocalDev            bool
 
 	// Background worker telemetry configuration
 	WorkerMetricsAddr string
@@ -322,6 +323,11 @@ func Load(get func(string) string) (Config, error) {
 			return Config{}, errors.New("GO_GOOGLE_CLIENT_ID_FILE could not be read")
 		}
 		c.GoogleClientID = strings.TrimSpace(string(data))
+	}
+
+	c.LocalDev = strings.TrimSpace(get("BLISS_LOCAL_DEV")) == "1"
+	if c.GoogleClientID == "mock" && !c.LocalDev {
+		return Config{}, errors.New("GO_GOOGLE_CLIENT_ID=mock requires BLISS_LOCAL_DEV=1")
 	}
 
 	c.GoogleClientSecret = strings.TrimSpace(get("GO_GOOGLE_CLIENT_SECRET"))
