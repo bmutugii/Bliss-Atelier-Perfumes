@@ -41,7 +41,10 @@ func decode(r io.Reader, v any) error {
 // must be an active store owner or an active employee with can_manage_inventory = true in public.app_user.
 func verifyActorPermission(ctx context.Context, pool *pgxpool.Pool, actorID string) error {
 	var canSelect bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.app_user') IS NOT NULL AND has_table_privilege(current_user, 'public.app_user', 'select')`).Scan(&canSelect); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.app_user') IS NOT NULL AND (
+		SELECT bool_and(has_column_privilege(current_user, 'public.app_user', col, 'select'))
+		FROM unnest(ARRAY['id', 'email', 'role', 'is_active', 'can_manage_inventory']) AS col
+	)`).Scan(&canSelect); err != nil {
 		return fmt.Errorf("failed to verify app_user table privilege: %w", err)
 	}
 	if !canSelect {
@@ -69,7 +72,10 @@ func verifyActorPermission(ctx context.Context, pool *pgxpool.Pool, actorID stri
 // verifyOwnerPermission verifies that the actor is an active store owner.
 func verifyOwnerPermission(ctx context.Context, pool *pgxpool.Pool, actorID string) error {
 	var canSelect bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.app_user') IS NOT NULL AND has_table_privilege(current_user, 'public.app_user', 'select')`).Scan(&canSelect); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.app_user') IS NOT NULL AND (
+		SELECT bool_and(has_column_privilege(current_user, 'public.app_user', col, 'select'))
+		FROM unnest(ARRAY['id', 'email', 'role', 'is_active', 'can_manage_inventory']) AS col
+	)`).Scan(&canSelect); err != nil {
 		return fmt.Errorf("failed to verify app_user table privilege: %w", err)
 	}
 	if !canSelect {
