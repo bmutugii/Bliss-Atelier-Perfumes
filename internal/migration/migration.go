@@ -35,6 +35,13 @@ type step struct {
 	sql     string
 }
 
+func schemaFileForVersion(version int) string {
+	if version <= 1 {
+		return "schema.json"
+	}
+	return fmt.Sprintf("schema-v%d.json", version)
+}
+
 func read(name string) string {
 	b, err := assets.ReadFile(name)
 	if err != nil {
@@ -195,40 +202,7 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 		result.State = "current"
 	}
 	// Validate the exact schema for the applied version, including missing tables.
-	contract := "schema.json"
-	if applied == 2 {
-		contract = "schema-v2.json"
-	} else if applied == 3 {
-		contract = "schema-v3.json"
-	} else if applied == 4 {
-		contract = "schema-v4.json"
-	} else if applied == 5 {
-		contract = "schema-v5.json"
-	} else if applied == 6 {
-		contract = "schema-v6.json"
-	} else if applied == 7 {
-		contract = "schema-v7.json"
-	} else if applied == 8 {
-		contract = "schema-v8.json"
-	} else if applied == 9 {
-		contract = "schema-v9.json"
-	} else if applied == 10 {
-		contract = "schema-v10.json"
-	} else if applied == 11 {
-		contract = "schema-v11.json"
-	} else if applied == 12 {
-		contract = "schema-v12.json"
-	} else if applied == 13 {
-		contract = "schema-v13.json"
-	} else if applied == 14 {
-		contract = "schema-v14.json"
-	} else if applied == 15 {
-		contract = "schema-v15.json"
-	} else if applied == 16 {
-		contract = "schema-v16.json"
-	} else if applied >= 17 {
-		contract = "schema-v17.json"
-	}
+	contract := schemaFileForVersion(applied)
 	versionSchema := map[string]json.RawMessage{}
 	if err = json.Unmarshal([]byte(read(contract)), &versionSchema); err != nil {
 		return Result{}, err
@@ -296,7 +270,7 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 			return Result{}, inspectErr
 		}
 		latest := map[string]json.RawMessage{}
-		if err = json.Unmarshal([]byte(read("schema-v17.json")), &latest); err != nil {
+		if err = json.Unmarshal([]byte(read(schemaFileForVersion(len(migrations)))), &latest); err != nil {
 			return Result{}, err
 		}
 		for name := range latest {
