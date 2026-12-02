@@ -128,8 +128,8 @@ function renderProducts() {
       <div class="collection-card-content flex flex-col flex-1">
         <div class="flex items-start justify-between gap-3">
           <div>
-            <div class="collection-card-category">${eGender} &bull; ${eCategory}</div>
-            <h3 class="collection-card-name">${eName}</h3>
+              <div class="collection-card-category">${eGender} &bull; <a href="/categories/${encodeURIComponent(p.categorySlug)}">${eCategory}</a></div>
+              <h3 class="collection-card-name"><a href="/products/${encodeURIComponent(p.slug)}">${eName}</a></h3>
             <p class="collection-card-notes">${eSize} &bull; ${eNotes}</p>
             <p class="stock-badge" data-low="${p.stock > 0 && p.stock <= 5}">${!p.available ? (p.stock === 0 ? "Sold Out" : "Currently unavailable") : p.stock <= 5 ? "Only " + p.stock + " left in stock" : "In Stock"}</p>
           </div>
