@@ -17,16 +17,34 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/catalog"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/outbox"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
 
+// CatalogInvalidator purges cached catalog projections on stock/state mutations.
+type CatalogInvalidator interface {
+	Invalidate(ctx context.Context) error
+}
+
 type Store struct {
-	Pool *pgxpool.Pool
+	Pool        *pgxpool.Pool
+	Invalidator CatalogInvalidator
 }
 
 func rollback(tx pgx.Tx) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = tx.Rollback(ctx)
+}
+
+func invalidateCatalogDetached(inv CatalogInvalidator) {
+	if inv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = inv.Invalidate(ctx)
 }
 
 func generateID(prefix string) (string, error) {
@@ -75,6 +93,15 @@ func (s *Store) GetAvailableStock(ctx context.Context, productID string) (int, e
 // Reservation availability is tracked separately from physical on-hand stock, maintaining
 // ledger consistency until payment is confirmed.
 func (s *Store) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Order, error) {
+	if req.Channel == "" {
+		req.Channel = "online"
+	}
+	if req.Channel != "online" && req.Channel != "counter" {
+		return nil, fmt.Errorf("invalid order channel")
+	}
+	if req.Channel == "counter" && req.AssignedEmployeeID == "" {
+		return nil, fmt.Errorf("counter order requires an assigned employee")
+	}
 	if err := ValidateCustomer(&req.Customer); err != nil {
 		return nil, err
 	}
@@ -238,11 +265,18 @@ func (s *Store) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Order
 	}
 
 	// Insert into Order table
-	_, err = tx.Exec(ctx, `INSERT INTO public."Order" (id, "createdAt", "updatedAt", "customerName", "customerPhone", "deliveryLocation", "deliveryOption", notes, "paymentMethod", "paymentStatus", "totalKes", items)
-		VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		orderID, now, req.Customer.Name, req.Customer.Phone, req.Customer.Location, req.Customer.Delivery, req.Customer.Notes, req.Customer.Payment, PaymentPending, totalKes, legacyJSON)
+	_, err = tx.Exec(ctx, `INSERT INTO public."Order" (id, "createdAt", "updatedAt", "customerName", "customerPhone", "deliveryLocation", "deliveryOption", notes, "paymentMethod", "paymentStatus", "totalKes", items, channel)
+		VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		orderID, now, req.Customer.Name, req.Customer.Phone, req.Customer.Location, req.Customer.Delivery, req.Customer.Notes, req.Customer.Payment, PaymentPending, totalKes, legacyJSON, req.Channel)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert order: %w", err)
+	}
+
+	if req.Channel == "counter" {
+		_, err = tx.Exec(ctx, `INSERT INTO public.order_assignment (order_id, user_id, assigned_by, updated_at) VALUES ($1, $2, $2, $3)`, orderID, req.AssignedEmployeeID, now)
+		if err != nil {
+			return nil, fmt.Errorf("failed to assign counter order: %w", err)
+		}
 	}
 
 	// Insert snapshotted order_item rows
@@ -286,24 +320,90 @@ func (s *Store) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Order
 	}
 
 	// Generate high-entropy guest token and persist its SHA-256 hash (30-day lifetime)
-	rawGuestToken, tokenHash, err := GenerateGuestToken()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate guest token: %w", err)
-	}
-	tokenExpiresAt := now.Add(30 * 24 * time.Hour)
-	_, err = tx.Exec(ctx, `INSERT INTO public.guest_order_access (order_id, token_hash, created_at, expires_at)
-		VALUES ($1, $2, $3, $4)`,
-		orderID, tokenHash, now, tokenExpiresAt)
-	if err != nil {
-		return nil, fmt.Errorf("failed to insert guest order access: %w", err)
+	var rawGuestToken string
+	if req.Channel != "counter" {
+		var tokenHash string
+		rawGuestToken, tokenHash, err = GenerateGuestToken()
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate guest token: %w", err)
+		}
+		tokenExpiresAt := now.Add(30 * 24 * time.Hour)
+		_, err = tx.Exec(ctx, `INSERT INTO public.guest_order_access (order_id, token_hash, created_at, expires_at, user_id)
+		VALUES ($1, $2, $3, $4, NULLIF($5,''))`,
+			orderID, tokenHash, now, tokenExpiresAt, req.UserID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to insert guest order access: %w", err)
+		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("failed to commit create order transaction: %w", err)
+	// Insert initial payment_attempt row (attempt #1, status created)
+	var initialAttempt *PaymentAttempt
+	if req.Customer.Delivery == "pickup" || req.Customer.Delivery == "showroom_pickup" {
+		initialAttempt = &PaymentAttempt{}
+		err = tx.QueryRow(ctx, `
+		INSERT INTO public.payment_attempt (
+			order_id, attempt_number, amount_kes, phone, status, provider, created_at, updated_at
+		) VALUES ($1, 1, $2, $3, $4, 'mpesa_stk', $5, $5)
+		RETURNING id, order_id, attempt_number, amount_kes, phone, status, provider, created_at, updated_at
+	`, orderID, totalKes, req.Customer.Phone, AttemptCreated, now).Scan(
+			&initialAttempt.ID,
+			&initialAttempt.OrderID,
+			&initialAttempt.AttemptNumber,
+			&initialAttempt.AmountKes,
+			&initialAttempt.Phone,
+			&initialAttempt.Status,
+			&initialAttempt.Provider,
+			&initialAttempt.CreatedAt,
+			&initialAttempt.UpdatedAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("failed to insert initial payment attempt: %w", err)
+		}
+
 	}
 
-	return &Order{
+	// Transactional outbox event enqueue
+	orderItemsPayload := make([]events.OrderItemPayload, len(orderItems))
+	for i, it := range orderItems {
+		orderItemsPayload[i] = events.OrderItemPayload{ProductID: it.ProductID, Quantity: it.Quantity}
+	}
+	evt, err := events.NewEvent(events.TypeOrderCreated, orderID, 1, telemetry.FromContext(ctx), events.OrderCreatedPayload{
+		OrderID:          orderID,
+		CustomerName:     req.Customer.Name,
+		CustomerPhone:    req.Customer.Phone,
+		DeliveryLocation: req.Customer.Location,
+		TotalKes:         totalKes,
+		Items:            orderItemsPayload,
+		CreatedAt:        now,
+	})
+	if err != nil {
+		rollback(tx)
+		return nil, fmt.Errorf("failed to construct order created event: %w", err)
+	}
+	if err := outbox.NewStore(s.Pool).Enqueue(ctx, tx, evt, "rabbitmq"); err != nil {
+		rollback(tx)
+		return nil, fmt.Errorf("failed to enqueue order created outbox event: %w", err)
+	}
+	analyticsCreatedEvt, err := events.NewEvent(events.TypeAnalyticsOrderCreated, orderID, 1, telemetry.FromContext(ctx), events.AnalyticsOrderCreatedPayload{
+		OrderID:   orderID,
+		Currency:  events.CurrencyKES,
+		TotalKes:  totalKes,
+		ItemCount: len(orderItemsPayload),
+		Items:     orderItemsPayload,
+		CreatedAt: now,
+	})
+	if err != nil {
+		rollback(tx)
+		return nil, fmt.Errorf("failed to construct analytics order created event: %w", err)
+	}
+	if err := outbox.NewStore(s.Pool).Enqueue(ctx, tx, analyticsCreatedEvt, outbox.DestinationKafka); err != nil {
+		rollback(tx)
+		return nil, fmt.Errorf("failed to enqueue analytics order created outbox event: %w", err)
+	}
+
+	order := &Order{
 		ID:                orderID,
+		Channel:           req.Channel,
 		CreatedAt:         now,
 		UpdatedAt:         now,
 		CustomerName:      req.Customer.Name,
@@ -323,8 +423,35 @@ func (s *Store) CreateOrder(ctx context.Context, req CreateOrderRequest) (*Order
 			ExpiresAt: expiresAt,
 			CreatedAt: now,
 		},
-		GuestToken: rawGuestToken,
-	}, nil
+		GuestToken:    rawGuestToken,
+		HoldExpiresAt: &expiresAt,
+		LatestAttempt: initialAttempt,
+	}
+	// Save a replayable response in the order transaction. A lost response or
+	// interrupted provider call must never make the same key create another sale.
+	if req.Channel == "counter" && req.CounterIdempotencyKey != "" {
+		body, err := json.Marshal(map[string]any{"order": order, "quote_required": false, "stkPush": nil, "warning": "Order saved. Payment initiation is not confirmed. Check payment status before retrying."})
+		if err != nil {
+			return nil, err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE public.idempotency_key
+			SET status = $1, status_code = 201, response_body = $2, resource_id = $3
+			WHERE key = $4 AND caller_scope = $5 AND operation = 'create_order' AND status = $6 AND expires_at > now()`,
+			IdempotencyCompleted, string(body), orderID, req.CounterIdempotencyKey, "counter:"+req.AssignedEmployeeID, IdempotencyInProgress)
+		if err != nil {
+			return nil, fmt.Errorf("failed to save counter checkout replay: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, ErrIdempotencyInProgress
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("failed to commit create order transaction: %w", err)
+	}
+
+	telemetry.StockReservationsActiveGauge.Inc()
+	invalidateCatalogDetached(s.Invalidator)
+	return order, nil
 }
 
 // ReleaseExpired finds active reservations expired by `now` and marks them released.
@@ -380,6 +507,21 @@ func (s *Store) ReleaseExpired(ctx context.Context, now time.Time) (int, error) 
 			return 0, fmt.Errorf("failed to update order %s payment status to EXPIRED: %w", r.orderID, err)
 		}
 
+		// Update latest payment attempt to FAILED (reservation expired)
+		_, err = tx.Exec(ctx, `
+			UPDATE public.payment_attempt
+			SET status = $1, error_message = 'stock reservation expired', updated_at = $2
+			WHERE id = (
+				SELECT id FROM public.payment_attempt
+				WHERE order_id = $3
+				ORDER BY attempt_number DESC
+				LIMIT 1
+			) AND status IN ('created', 'initiating')
+		`, AttemptFailed, now, r.orderID)
+		if err != nil {
+			return 0, fmt.Errorf("failed to update payment attempt for expired order %s: %w", r.orderID, err)
+		}
+
 		// Update order_fulfillment to cancelled
 		_, err = tx.Exec(ctx, `UPDATE public.order_fulfillment SET status = $1, updated_at = $2 WHERE order_id = $3 AND status = $4`,
 			FulfillmentCancelled, now, r.orderID, FulfillmentUnfulfilled)
@@ -393,7 +535,32 @@ func (s *Store) ReleaseExpired(ctx context.Context, now time.Time) (int, error) 
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("failed to commit expired releases: %w", err)
 	}
+	if releasedCount > 0 {
+		telemetry.StockReservationsActiveGauge.Add(-float64(releasedCount))
+		telemetry.StockReservationsExpiredTotal.Add(float64(releasedCount))
+		invalidateCatalogDetached(s.Invalidator)
+	}
 	return releasedCount, nil
+}
+
+// InitializeActiveReservationsTelemetry queries the database for currently active,
+// unexpired stock reservations and seeds the StockReservationsActiveGauge to prevent
+// underreporting after process restarts.
+func (s *Store) InitializeActiveReservationsTelemetry(ctx context.Context) error {
+	if s == nil || s.Pool == nil {
+		return nil
+	}
+	var count int
+	err := s.Pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM public.stock_reservation
+		WHERE status = $1 AND expires_at > $2
+	`, ReservationActive, time.Now().UTC()).Scan(&count)
+	if err != nil {
+		return fmt.Errorf("failed to query active reservations for telemetry: %w", err)
+	}
+	telemetry.StockReservationsActiveGauge.Set(float64(count))
+	return nil
 }
 
 // CancelOrder manually cancels a pending order and releases its active reservation.
@@ -438,6 +605,22 @@ func (s *Store) CancelOrder(ctx context.Context, orderID string) error {
 	if err != nil {
 		return fmt.Errorf("failed to update order status to FAILED: %w", err)
 	}
+
+	// Update latest payment attempt to CANCELLED
+	_, err = tx.Exec(ctx, `
+		UPDATE public.payment_attempt
+		SET status = $1, error_message = 'order cancelled', updated_at = $2
+		WHERE id = (
+			SELECT id FROM public.payment_attempt
+			WHERE order_id = $3
+			ORDER BY attempt_number DESC
+			LIMIT 1
+		) AND status IN ('created', 'initiating')
+	`, AttemptCancelled, now, orderID)
+	if err != nil {
+		return fmt.Errorf("failed to update payment attempt on cancel: %w", err)
+	}
+
 	_, err = tx.Exec(ctx, `UPDATE public.order_fulfillment SET status = $1, updated_at = $2 WHERE order_id = $3`,
 		FulfillmentCancelled, now, orderID)
 	if err != nil {
@@ -447,6 +630,7 @@ func (s *Store) CancelOrder(ctx context.Context, orderID string) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("failed to commit cancel order: %w", err)
 	}
+	invalidateCatalogDetached(s.Invalidator)
 	return nil
 }
 
@@ -482,8 +666,9 @@ func (s *Store) ConfirmPayment(ctx context.Context, orderID string, receiptNumbe
 
 	var currentPaymentStatus string
 	var deliveryOption string
+	var channel string
 	var totalKes int
-	err = tx.QueryRow(ctx, `SELECT "paymentStatus", COALESCE("deliveryOption", 'delivery'), "totalKes" FROM public."Order" WHERE id = $1 FOR UPDATE`, orderID).Scan(&currentPaymentStatus, &deliveryOption, &totalKes)
+	err = tx.QueryRow(ctx, `SELECT "paymentStatus", COALESCE("deliveryOption", 'delivery'), "totalKes", channel FROM public."Order" WHERE id = $1 FOR UPDATE`, orderID).Scan(&currentPaymentStatus, &deliveryOption, &totalKes, &channel)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrOrderNotFound
@@ -491,6 +676,24 @@ func (s *Store) ConfirmPayment(ctx context.Context, orderID string, receiptNumbe
 		return fmt.Errorf("failed to query order %s: %w", orderID, err)
 	}
 	if currentPaymentStatus == PaymentPaid {
+		// If payment was previously converged via query without a receipt number,
+		// and now the provider callback arrives with the definitive receipt, record MpesaTransaction
+		if receiptNumber != "" {
+			var existingMpesaID string
+			err = tx.QueryRow(ctx, `SELECT id FROM public."MpesaTransaction" WHERE "orderId" = $1 LIMIT 1`, orderID).Scan(&existingMpesaID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				mpesaID, genErr := generateID("mpesa")
+				if genErr == nil {
+					_, _ = tx.Exec(ctx, `
+						INSERT INTO public."MpesaTransaction" (
+							id, "orderId", "mpesaReceiptNumber", amount, "phoneNumber",
+							"transactionDate", "createdAt"
+						) VALUES ($1, $2, $3, $4, $5, $6, $7)
+					`, mpesaID, orderID, receiptNumber, totalKes, "", now, now)
+					_ = tx.Commit(ctx)
+				}
+			}
+		}
 		return nil // Idempotent duplicate success
 	}
 
@@ -544,6 +747,31 @@ func (s *Store) ConfirmPayment(ctx context.Context, orderID string, receiptNumbe
 		_, err = tx.Exec(ctx, `UPDATE public."Order" SET "paymentStatus" = $1, "updatedAt" = $2 WHERE id = $3`, PaymentPaid, now, orderID)
 		if err != nil {
 			return fmt.Errorf("failed to mark order %s as PAID: %w", orderID, err)
+		}
+		if channel == "counter" {
+			_, err = tx.Exec(ctx, `UPDATE public.order_fulfillment SET status = $1, updated_at = $2 WHERE order_id = $3`, FulfillmentFulfilled, now, orderID)
+			if err != nil {
+				return fmt.Errorf("failed to collect paid counter order %s: %w", orderID, err)
+			}
+		}
+
+		// Update latest payment attempt to SUCCEEDED
+		var provTxID *string
+		if receiptNumber != "" {
+			provTxID = &receiptNumber
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE public.payment_attempt
+			SET status = $1, provider_transaction_id = coalesce($2, provider_transaction_id), updated_at = $3
+			WHERE id = (
+				SELECT id FROM public.payment_attempt
+				WHERE order_id = $4
+				ORDER BY attempt_number DESC
+				LIMIT 1
+			)
+		`, AttemptSucceeded, provTxID, now, orderID)
+		if err != nil {
+			return fmt.Errorf("failed to update payment attempt to SUCCEEDED: %w", err)
 		}
 
 		// Record M-Pesa transaction if receipt is supplied
@@ -647,9 +875,53 @@ func (s *Store) ConfirmPayment(ctx context.Context, orderID string, receiptNumbe
 			}
 		}
 
+		// Transactional outbox event enqueue
+		evt, err := events.NewEvent(events.TypeOrderPaid, orderID, 2, telemetry.FromContext(ctx), events.OrderPaidPayload{
+			OrderID:       orderID,
+			ReceiptNumber: receiptNumber,
+			AmountKes:     totalKes,
+			PaidAt:        now,
+		})
+		if err != nil {
+			rollback(tx)
+			return fmt.Errorf("failed to construct order paid event: %w", err)
+		}
+		if err := outbox.NewStore(s.Pool).Enqueue(ctx, tx, evt, "rabbitmq"); err != nil {
+			rollback(tx)
+			return fmt.Errorf("failed to enqueue order paid outbox event: %w", err)
+		}
+		var transportMerchantKes, transportCourierKes int
+		if err := tx.QueryRow(ctx, `
+			SELECT
+				coalesce(sum(amount_kes) FILTER (WHERE fee_recipient = 'merchant'), 0),
+				coalesce(sum(amount_kes) FILTER (WHERE fee_recipient = 'courier'), 0)
+			FROM public.delivery_quote
+			WHERE order_id = $1 AND status = 'accepted'`, orderID).Scan(&transportMerchantKes, &transportCourierKes); err != nil {
+			rollback(tx)
+			return fmt.Errorf("failed to query accepted delivery quotes: %w", err)
+		}
+		analyticsPaidEvt, err := events.NewEvent(events.TypeAnalyticsOrderPaid, orderID, 2, telemetry.FromContext(ctx), events.AnalyticsOrderPaidPayload{
+			OrderID:              orderID,
+			Currency:             events.CurrencyKES,
+			ProductRevenueKes:    totalKes,
+			TransportMerchantKes: transportMerchantKes,
+			TransportCourierKes:  transportCourierKes,
+			PaidAt:               now,
+		})
+		if err != nil {
+			rollback(tx)
+			return fmt.Errorf("failed to construct analytics order paid event: %w", err)
+		}
+		if err := outbox.NewStore(s.Pool).Enqueue(ctx, tx, analyticsPaidEvt, outbox.DestinationKafka); err != nil {
+			rollback(tx)
+			return fmt.Errorf("failed to enqueue analytics order paid outbox event: %w", err)
+		}
+
 		if err := tx.Commit(ctx); err != nil {
 			return fmt.Errorf("failed to commit confirm payment transaction: %w", err)
 		}
+		telemetry.StockReservationsActiveGauge.Dec()
+		invalidateCatalogDetached(s.Invalidator)
 		return nil
 	}
 
@@ -658,6 +930,7 @@ func (s *Store) ConfirmPayment(ctx context.Context, orderID string, receiptNumbe
 	if resStatus == ReservationActive {
 		_, _ = tx.Exec(ctx, `UPDATE public.stock_reservation SET status = $1, released_at = $2 WHERE id = $3`,
 			ReservationReleased, now, resID)
+		telemetry.StockReservationsActiveGauge.Dec()
 	}
 	_, err = tx.Exec(ctx, `UPDATE public."Order" SET "paymentStatus" = $1, "updatedAt" = $2 WHERE id = $3`,
 		PaymentResolutionRequired, now, orderID)
@@ -684,9 +957,55 @@ func (s *Store) ConfirmPayment(ctx context.Context, orderID string, receiptNumbe
 		}
 	}
 
+	// Update latest payment attempt to ACCEPTED with note
+	var lateProvTxID *string
+	if receiptNumber != "" {
+		lateProvTxID = &receiptNumber
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE public.payment_attempt
+		SET status = $1, provider_transaction_id = coalesce($2, provider_transaction_id), error_message = 'reservation hold expired before payment confirmation', updated_at = $3
+		WHERE id = (
+			SELECT id FROM public.payment_attempt
+			WHERE order_id = $4
+			ORDER BY attempt_number DESC
+			LIMIT 1
+		)
+	`, AttemptAccepted, lateProvTxID, now, orderID)
+	if err != nil {
+		return fmt.Errorf("failed to update payment attempt for late payment: %w", err)
+	}
+
+	var recAmt, expAmt *int
+	if len(paidAmountKes) > 0 {
+		recAmt = &paidAmountKes[0]
+	}
+	expAmt = &expectedPayable
+	_, _ = tx.Exec(ctx, `
+		INSERT INTO public.payment_exception (
+			order_id, attempt_id, exception_type, provider, provider_transaction_id,
+			receipt_number, received_amount_kes, expected_amount_kes, status,
+			metadata, created_at, updated_at
+		) VALUES (
+			$1,
+			(SELECT id FROM public.payment_attempt WHERE order_id = $1 ORDER BY attempt_number DESC LIMIT 1),
+			'LATE_PAYMENT',
+			'ncba',
+			$2,
+			$2,
+			$3,
+			$4,
+			'open',
+			'{"reason": "reservation expired before payment confirmation"}'::jsonb,
+			now(),
+			now()
+		)
+	`, orderID, lateProvTxID, recAmt, expAmt)
+
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("failed to commit late payment resolution: %w", err)
 	}
+	invalidateCatalogDetached(s.Invalidator)
 	return ErrLatePaymentResolution
 }
 
@@ -695,12 +1014,12 @@ func (s *Store) GetOrder(ctx context.Context, orderID string) (*Order, error) {
 	var o Order
 	var fulfillmentStatus string
 	var notes *string
-	err := s.Pool.QueryRow(ctx, `SELECT o.id, o."createdAt", o."updatedAt", o."customerName", o."customerPhone", o."deliveryLocation",
+	err := s.Pool.QueryRow(ctx, `SELECT o.id, o.channel, o."createdAt", o."updatedAt", o."customerName", o."customerPhone", o."deliveryLocation",
 		o."deliveryOption", o.notes, o."paymentMethod", o."paymentStatus", f.status, o."totalKes"
 		FROM public."Order" o
 		JOIN public.order_fulfillment f ON f.order_id = o.id
 		WHERE o.id = $1`, orderID).Scan(
-		&o.ID, &o.CreatedAt, &o.UpdatedAt, &o.CustomerName, &o.CustomerPhone, &o.DeliveryLocation,
+		&o.ID, &o.Channel, &o.CreatedAt, &o.UpdatedAt, &o.CustomerName, &o.CustomerPhone, &o.DeliveryLocation,
 		&o.DeliveryOption, &notes, &o.PaymentMethod, &o.PaymentStatus, &fulfillmentStatus, &o.TotalKes)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -779,6 +1098,46 @@ func (s *Store) GetPaymentStatus(ctx context.Context, orderID string) (*PaymentS
 	if expiresAt != nil && expiresAt.Before(time.Now().UTC()) && paymentStatus != PaymentPaid {
 		resp.IsExpired = true
 	}
+
+	// Query latest attempt and total attempts
+	var latest PaymentAttempt
+	var pTxID, pRefID, errMsg *string
+	var attemptsCount int
+	attemptErr := s.Pool.QueryRow(ctx, `
+		SELECT count(*) OVER(), id, order_id, attempt_number, amount_kes, phone, status, provider, provider_transaction_id, provider_reference_id, error_message, created_at, updated_at
+		FROM public.payment_attempt
+		WHERE order_id = $1
+		ORDER BY attempt_number DESC
+		LIMIT 1
+	`, orderID).Scan(
+		&attemptsCount,
+		&latest.ID,
+		&latest.OrderID,
+		&latest.AttemptNumber,
+		&latest.AmountKes,
+		&latest.Phone,
+		&latest.Status,
+		&latest.Provider,
+		&pTxID,
+		&pRefID,
+		&errMsg,
+		&latest.CreatedAt,
+		&latest.UpdatedAt,
+	)
+	if attemptErr == nil {
+		if pTxID != nil {
+			latest.ProviderTransactionID = *pTxID
+		}
+		if pRefID != nil {
+			latest.ProviderReferenceID = *pRefID
+		}
+		if errMsg != nil {
+			latest.ErrorMessage = *errMsg
+		}
+		resp.LatestAttempt = &latest
+		resp.AttemptsCount = attemptsCount
+	}
+
 	return resp, nil
 }
 
@@ -787,7 +1146,7 @@ func (s *Store) ListRecent(ctx context.Context, limit int) ([]Order, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT o.id, o."createdAt", o."updatedAt", o."customerName", o."customerPhone",
+	rows, err := s.Pool.Query(ctx, `SELECT o.id, o.channel, o."createdAt", o."updatedAt", o."customerName", o."customerPhone",
 		o."deliveryLocation", o."deliveryOption", o.notes, o."paymentMethod", o."paymentStatus", f.status, o."totalKes"
 		FROM public."Order" o
 		JOIN public.order_fulfillment f ON f.order_id = o.id
@@ -803,7 +1162,7 @@ func (s *Store) ListRecent(ctx context.Context, limit int) ([]Order, error) {
 		var o Order
 		var notes *string
 		var fulfillmentStatus string
-		if err := rows.Scan(&o.ID, &o.CreatedAt, &o.UpdatedAt, &o.CustomerName, &o.CustomerPhone,
+		if err := rows.Scan(&o.ID, &o.Channel, &o.CreatedAt, &o.UpdatedAt, &o.CustomerName, &o.CustomerPhone,
 			&o.DeliveryLocation, &o.DeliveryOption, &notes, &o.PaymentMethod, &o.PaymentStatus,
 			&fulfillmentStatus, &o.TotalKes); err != nil {
 			return nil, fmt.Errorf("failed to scan recent order: %w", err)
@@ -887,4 +1246,32 @@ func (s *Store) ValidateGuestAccess(ctx context.Context, orderID string, rawToke
 		}
 	}
 	return isValid, nil
+}
+
+// IssueGuestToken generates a fresh scoped guest token for an order, updates its persistent hash,
+// and returns the raw bearer token without saving the raw token in database storage.
+func (s *Store) IssueGuestToken(ctx context.Context, orderID string) (string, error) {
+	rawToken, tokenHash, err := GenerateGuestToken()
+	if err != nil {
+		return "", err
+	}
+	expiresAt := time.Now().Add(30 * 24 * time.Hour)
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE public.guest_order_access
+		SET token_hash = $1, created_at = now(), expires_at = $2
+		WHERE order_id = $3
+	`, tokenHash, expiresAt, orderID)
+	if err != nil {
+		return "", fmt.Errorf("failed to update guest token hash: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		_, err = s.Pool.Exec(ctx, `
+			INSERT INTO public.guest_order_access (order_id, token_hash, created_at, expires_at)
+			VALUES ($1, $2, now(), $3)
+		`, orderID, tokenHash, expiresAt)
+		if err != nil {
+			return "", fmt.Errorf("failed to insert guest token hash: %w", err)
+		}
+	}
+	return rawToken, nil
 }

@@ -3,6 +3,114 @@
 // --------------------
 const SHOP_WHATSAPP_NUMBER = "254796382024"; // format: 2547...
 
+// Shared connection protection. Writes are never queued or replayed: an uncertain
+// response must be checked against the server before an operator retries it.
+window.BlissConnection = (() => {
+  let offline = false;
+  let checking = false;
+  let previousFocus = null;
+  const overlay = document.getElementById("offlineOverlay");
+  const admin = /^\/(admin(?:\/|$)|dashboard(?:\.html)?$)/.test(
+    window.location.pathname || "",
+  );
+  const emit = () => {
+    if (typeof window.dispatchEvent === "function")
+      window.dispatchEvent(new Event("bliss:connection"));
+  };
+  function protectButtons() {
+    document.querySelectorAll("[data-mutation]").forEach((button) => {
+      if (offline) {
+        if (button.dataset.offlineDisabled === undefined)
+          button.dataset.offlineDisabled = String(button.disabled);
+        button.disabled = true;
+      } else if (button.dataset.offlineDisabled !== undefined) {
+        button.disabled = button.dataset.offlineDisabled === "true";
+        delete button.dataset.offlineDisabled;
+      }
+    });
+  }
+  function dropped() {
+    const first = !offline;
+    offline = true;
+    protectButtons();
+    if (overlay) {
+      if (first) previousFocus = document.activeElement;
+      overlay.hidden = false;
+      overlay.dataset.restored = "false";
+      const description = document.getElementById("offlineDescription");
+      if (description && admin)
+        description.textContent =
+          "Atelier management connection dropped. Active dashboard inputs and drafts are held safely in memory.";
+      else if (description)
+        description.textContent =
+          "Your connection to the atelier dropped. Your cart and typed details are preserved. Reservation time continues while offline.";
+      const badge = document.getElementById("offlineBadge");
+      if (badge) badge.textContent = "Connection retrying...";
+      if (typeof overlay.showModal === "function" && !overlay.open)
+        overlay.showModal();
+      if (first && typeof overlay.focus === "function") overlay.focus();
+    }
+    emit();
+  }
+  async function heartbeat() {
+    if (!offline || checking) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    checking = true;
+    try {
+      const response = await fetch("/api/health/live", {
+        cache: "no-store",
+        credentials: "same-origin",
+        signal: AbortSignal.timeout(2500),
+      });
+      const data = response.ok ? await response.json() : null;
+      if (data?.status !== "alive") return;
+      offline = false;
+      if (overlay) overlay.dataset.restored = "true";
+      const badge = document.getElementById("offlineBadge");
+      if (badge) badge.textContent = "Atelier Online ✓";
+      protectButtons();
+      emit();
+      setTimeout(() => {
+        if (offline || !overlay) return;
+        if (typeof overlay.close === "function") overlay.close();
+        overlay.hidden = true;
+        if (previousFocus?.isConnected) previousFocus.focus();
+      }, 800);
+    } catch {
+      /* The next bounded heartbeat will retry; form DOM stays intact. */
+    } finally {
+      checking = false;
+    }
+  }
+  window.addEventListener("offline", dropped);
+  window.addEventListener("online", heartbeat);
+  overlay?.addEventListener("cancel", (event) => {
+    if (offline) event.preventDefault();
+  });
+  const video = document.getElementById("offlineVideo");
+  video?.addEventListener("loadeddata", () => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    video.hidden = false;
+    const fallback = document.getElementById("offlineAtomizer");
+    if (fallback) fallback.hidden = true;
+  });
+  video?.addEventListener("error", () => {
+    video.hidden = true;
+    const fallback = document.getElementById("offlineAtomizer");
+    if (fallback) fallback.hidden = false;
+  });
+  if (typeof navigator !== "undefined" && navigator.onLine === false) dropped();
+  setInterval(heartbeat, 3000);
+  return {
+    get offline() {
+      return offline;
+    },
+    dropped,
+    heartbeat,
+    protectButtons,
+  };
+})();
+
 // --------------------
 // PRODUCTS
 // --------------------
@@ -22,7 +130,12 @@ function cartAvailable() {
     catalogFresh() &&
     Object.entries(cart).every(
       ([id, qty]) =>
-        Number.isInteger(qty) && qty > 0 && getProduct(id)?.available === true,
+        Number.isInteger(qty) &&
+        qty > 0 &&
+        qty <= 100 &&
+        getProduct(id)?.available === true &&
+        (!Number.isInteger(getProduct(id)?.stock) ||
+          qty <= getProduct(id).stock),
     )
   );
 }
@@ -36,6 +149,7 @@ function escapeHTML(value) {
   );
 }
 async function loadCatalog() {
+  if (window.BlissConnection.offline) return;
   if (PRODUCTS.length === 0) {
     catalogState = "loading";
   }
@@ -44,7 +158,10 @@ async function loadCatalog() {
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) throw new Error("Catalog unavailable");
+    if (!response.ok) {
+      if (response.status >= 500) window.BlissConnection.dropped();
+      throw new Error("Catalog unavailable");
+    }
     const data = await response.json();
     if (!Array.isArray(data.products) || !data.products.length)
       throw new Error("Invalid catalog");
@@ -85,7 +202,9 @@ async function loadCatalog() {
     PRODUCTS = safe;
     catalogState = "ready";
     catalogLoadedAt = Date.now();
-  } catch {
+  } catch (error) {
+    if (error instanceof TypeError || error.name === "TimeoutError")
+      window.BlissConnection.dropped();
     if (PRODUCTS.length > 0) {
       catalogState = "stale";
     } else {
@@ -113,13 +232,26 @@ initEmbeddedCatalog();
 setTimeout(loadCatalog, 0);
 setInterval(loadCatalog, 30000);
 window.addEventListener("online", loadCatalog);
+window.addEventListener("bliss:connection", () => {
+  if (!window.BlissConnection.offline) loadCatalog();
+});
 
 // --------------------
 // PERSISTENCE
 // --------------------
 function loadCart() {
   try {
-    return JSON.parse(localStorage.getItem("cart") || "{}");
+    const saved = JSON.parse(localStorage.getItem("cart") || "{}");
+    if (!saved || Array.isArray(saved) || typeof saved !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(saved).filter(
+        ([id, qty]) =>
+          /^p[0-9]+$/.test(id) &&
+          Number.isInteger(qty) &&
+          qty > 0 &&
+          qty <= 100,
+      ),
+    );
   } catch {
     return {};
   }
@@ -206,16 +338,48 @@ function showCartToast(productName) {
   toast._t = setTimeout(() => toast.classList.remove("visible"), 2400);
 }
 
+function trackFunnel(eventType, productId, eventId) {
+  try {
+    let sid = sessionStorage.getItem("bliss.funnel.session");
+    if (!sid) {
+      sid =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : "s-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+      sessionStorage.setItem("bliss.funnel.session", sid);
+    }
+    const eid =
+      eventId ||
+      (typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : "e-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+    fetch("/api/events/funnel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        event_id: eid,
+        session_id: sid,
+        event_type: eventType,
+        product_id: productId || "",
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
+
 function addToCart(id) {
   if (!catalogFresh() || getProduct(id)?.available !== true) return;
+  if ((cart[id] || 0) >= Math.min(getProduct(id).stock ?? 100, 100)) return;
   cart[id] = (cart[id] || 0) + 1;
   saveCart(cart);
   document.dispatchEvent(new Event("cartUpdated"));
+  trackFunnel("cart_add", id);
   const p = getProduct(id);
   if (p) showCartToast(p.name);
 }
 
 function setQty(id, qty) {
+  if (qty > Math.min(getProduct(id)?.stock ?? 100, 100)) return;
   if (
     qty > (cart[id] || 0) &&
     (!catalogFresh() || getProduct(id)?.available !== true)
@@ -237,7 +401,6 @@ function clearCart() {
   document.dispatchEvent(new Event("cartUpdated"));
 }
 
-
 // --------------------
 // CART BADGES & NAVIGATION
 // --------------------
@@ -255,3 +418,30 @@ document.querySelectorAll("[data-open-cart]").forEach((btn) => {
     window.location.href = "/cart";
   });
 });
+
+// --------------------
+// PRIVACY NOTICE MODAL
+// --------------------
+(() => {
+  const trigger = document.getElementById("privacyNoticeTrigger");
+  const modal = document.getElementById("privacyModal");
+  const closeBtn = document.getElementById("privacyModalClose");
+  if (!trigger || !modal || !closeBtn) return;
+
+  const closeModal = () => {
+    modal.hidden = true;
+    trigger.focus();
+  };
+
+  trigger.addEventListener("click", () => {
+    modal.hidden = false;
+    closeBtn.focus();
+  });
+  closeBtn.addEventListener("click", closeModal);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.hidden) closeModal();
+  });
+})();

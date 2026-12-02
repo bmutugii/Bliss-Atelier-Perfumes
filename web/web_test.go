@@ -43,6 +43,15 @@ func TestWebHandler_ScriptOrder(t *testing.T) {
 	}{
 		{"index collection", "/", "/static/app.js", true},
 		{"dashboard page", "/dashboard", "/static/dashboard.js", true},
+		{"admin entry", "/admin", "/static/dashboard.js", true},
+		{"admin orders", "/admin/orders", "/static/dashboard.js", true},
+		{"admin counter", "/admin/counter", "/static/dashboard.js", true},
+		{"admin exchanges", "/admin/exchanges", "/static/dashboard.js", true},
+		{"admin inventory", "/admin/inventory", "/static/dashboard.js", true},
+		{"admin payments", "/admin/payments", "/static/dashboard.js", true},
+		{"admin reports", "/admin/reports", "/static/dashboard.js", true},
+		{"admin users", "/admin/users", "/static/dashboard.js", true},
+		{"admin audit", "/admin/audit-logs", "/static/dashboard.js", true},
 		{"cart page", "/cart", "/static/cart.js", true},
 		{"checkout page", "/checkout", "/static/checkout.js", true},
 	}
@@ -121,6 +130,91 @@ func TestWebHandler_CacheControl(t *testing.T) {
 					t.Fatalf("expected Cache-Control: no-store on SSR page %s, got %q", path, cc)
 				}
 			})
+		}
+	}
+}
+
+func TestWebHandler_PWAAssets(t *testing.T) {
+	h := Handler(&mockCatalog{})
+
+	tests := []struct {
+		path        string
+		contentType string
+	}{
+		{"/manifest.json", "application/manifest+json"},
+		{"/sw.js", "application/javascript"},
+		{"/offline.html", "text/html"},
+		{"/static/icons/icon-192.png", "image/png"},
+		{"/static/icons/icon-512.png", "image/png"},
+		{"/static/pwa.js", "javascript"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status 200, got %d", rec.Code)
+			}
+
+			if !strings.Contains(rec.Header().Get("Content-Type"), tc.contentType) {
+				t.Fatalf("unexpected content type: %s",
+					rec.Header().Get("Content-Type"))
+			}
+
+			if rec.Body.Len() == 0 {
+				t.Fatal("expected non-empty response")
+			}
+		})
+	}
+}
+
+func TestWebHandler_PWAMetadata(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", rec.Code)
+	}
+
+	body := rec.Body.String()
+
+	expected := []string{
+		`rel="manifest"`,
+		`href="/manifest.json"`,
+		`name="theme-color"`,
+		`rel="apple-touch-icon"`,
+		`src="/static/pwa.js"`,
+		`id="pwaInstallButton"`,
+		`id="pwaIOSBanner"`,
+		`id="pwaIOSDismiss"`,
+	}
+
+	for _, value := range expected {
+		if !strings.Contains(body, value) {
+			t.Errorf("missing PWA element: %s", value)
+		}
+	}
+}
+
+func TestWebHandler_PrivacyNoticeRendered(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	for _, path := range []string{"/", "/cart", "/checkout"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{`id="privacyNoticeTrigger"`, `id="privacyModal"`, `Privacy &amp; Data Notice`, `session-only`} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s: expected %q in rendered HTML", path, want)
+			}
 		}
 	}
 }

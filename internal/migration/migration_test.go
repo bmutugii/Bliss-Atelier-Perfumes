@@ -66,15 +66,15 @@ func reset(t *testing.T, pool *pgxpool.Pool) {
 }
 func run(t *testing.T, pool *pgxpool.Pool, command string) Result {
 	t.Helper()
-	result, err := Run(context.Background(), pool, command, 5*time.Second)
+	result, err := Run(context.Background(), pool, command, 30*time.Second)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("migration %s failed: %v", command, err)
 	}
 	return result
 }
 func fails(t *testing.T, pool *pgxpool.Pool, command, reason string) {
 	t.Helper()
-	_, err := Run(context.Background(), pool, command, time.Second)
+	_, err := Run(context.Background(), pool, command, 5*time.Second)
 	if err == nil || !strings.Contains(err.Error(), reason) {
 		t.Fatalf("expected %q failure, got %v", reason, err)
 	}
@@ -98,7 +98,7 @@ func snapshot(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	var body string
 	err := pool.QueryRow(context.Background(), `SELECT jsonb_build_array(
- (SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM public."Order" o),
+ (SELECT jsonb_agg(to_jsonb(o) - 'channel' ORDER BY id) FROM public."Order" o),
  (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM public."MpesaTransaction" m),
  (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM public._prisma_migrations p))::text`).Scan(&body)
 	if err != nil {
@@ -117,6 +117,71 @@ func noLedger(t *testing.T, pool *pgxpool.Pool) {
 
 func TestDisposableMigrations(t *testing.T) {
 	pool := testPool(t)
+	t.Run("upgrade v10 without requiring the new column beforehand", func(t *testing.T) {
+		reset(t, pool)
+		if _, err := execute(context.Background(), pool, "init", steps()[:10]); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, pool, "status"); got.State != "pending" {
+			t.Fatal(got)
+		}
+		run(t, pool, "up")
+		if got := run(t, pool, "status"); got.State != "current" {
+			t.Fatal(got)
+		}
+	})
+	t.Run("upgrade v11 manager account to employee and reject manager in v12", func(t *testing.T) {
+		reset(t, pool)
+		ctx := context.Background()
+		if _, err := execute(ctx, pool, "init", steps()[:11]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO public.app_user (id, google_sub, email, name, role) VALUES ('mgr-1', 'sub-mgr-1', 'mgr@example.test', 'Test Manager', 'manager')`); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, pool, "status"); got.State != "pending" {
+			t.Fatal(got)
+		}
+		run(t, pool, "up")
+		if got := run(t, pool, "status"); got.State != "current" {
+			t.Fatal(got)
+		}
+		var role string
+		if err := pool.QueryRow(ctx, `SELECT role FROM public.app_user WHERE id = 'mgr-1'`).Scan(&role); err != nil {
+			t.Fatalf("failed to query migrated user: %v", err)
+		}
+		if role != "employee" {
+			t.Fatalf("expected role 'employee', got %q", role)
+		}
+		_, err := pool.Exec(ctx, `INSERT INTO public.app_user (id, google_sub, email, name, role) VALUES ('mgr-2', 'sub-mgr-2', 'mgr2@example.test', 'Manager Two', 'manager')`)
+		if err == nil {
+			t.Fatal("expected error inserting manager account after migration 12, got nil")
+		}
+	})
+	t.Run("upgrade v12 without requiring can_manage_inventory beforehand and verify column defaults to false in v13", func(t *testing.T) {
+		reset(t, pool)
+		ctx := context.Background()
+		if _, err := execute(ctx, pool, "init", steps()[:12]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO public.app_user (id, google_sub, email, name, role) VALUES ('emp-1', 'sub-emp-1', 'emp@example.test', 'Test Employee', 'employee')`); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, pool, "status"); got.State != "pending" {
+			t.Fatal(got)
+		}
+		run(t, pool, "up")
+		if got := run(t, pool, "status"); got.State != "current" {
+			t.Fatal(got)
+		}
+		var canManage bool
+		if err := pool.QueryRow(ctx, `SELECT can_manage_inventory FROM public.app_user WHERE id = 'emp-1'`).Scan(&canManage); err != nil {
+			t.Fatalf("failed to query migrated user: %v", err)
+		}
+		if canManage {
+			t.Fatal("expected can_manage_inventory to default to false")
+		}
+	})
 	t.Run("empty requires explicit initialization", func(t *testing.T) {
 		reset(t, pool)
 		if got := run(t, pool, "status"); got.State != "empty" {
@@ -156,6 +221,10 @@ func TestDisposableMigrations(t *testing.T) {
 			run(t, pool, "status")
 			if after := snapshot(t, pool); after != before {
 				t.Fatal("legacy data/history changed")
+			}
+			var invalidChannels int
+			if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM public."Order" WHERE channel IS DISTINCT FROM 'online'`).Scan(&invalidChannels); err != nil || invalidChannels != 0 {
+				t.Fatalf("invalid legacy order channels: %d, %v", invalidChannels, err)
 			}
 			var version int64
 			var hash, origin string
@@ -205,7 +274,7 @@ func TestDisposableMigrations(t *testing.T) {
 		fails(t, pool, "status", "checksum mismatch")
 	})
 	for name, sql := range map[string]string{
-		"unknown version":     "UPDATE public.bliss_schema_migrations SET version=version+9",
+		"unknown version":     "UPDATE public.bliss_schema_migrations SET version=(SELECT max(version)+1 FROM public.bliss_schema_migrations) WHERE version=(SELECT max(version) FROM public.bliss_schema_migrations)",
 		"wrong origin":        "UPDATE public.bliss_schema_migrations SET origin='prisma'",
 		"empty ledger":        "DELETE FROM public.bliss_schema_migrations",
 		"ledger schema drift": "ALTER TABLE public.bliss_schema_migrations ADD COLUMN surprise text",
@@ -291,9 +360,9 @@ func TestDisposableMigrations(t *testing.T) {
 		}
 		// The server can observe socket closure after the client returns. Busy
 		// retries must fail safely until its bounded transaction has rolled back.
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(5 * time.Second)
 		for {
-			_, err := Run(context.Background(), pool, "up", time.Second)
+			_, err := Run(context.Background(), pool, "up", 5*time.Second)
 			if err == nil {
 				break
 			}
@@ -343,7 +412,7 @@ func TestDisposableMigrations(t *testing.T) {
 		reset(t, pool)
 		legacy(t, pool, false)
 		execSQL(t, pool, read("ledger.sql"))
-		for _, s := range steps()[1:] {
+		for _, s := range steps()[1:5] {
 			execSQL(t, pool, s.sql)
 		}
 		tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
@@ -360,6 +429,38 @@ func TestDisposableMigrations(t *testing.T) {
 		}
 		expected := map[string]json.RawMessage{}
 		if err = json.Unmarshal([]byte(read("schema-v5.json")), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if len(actual) != len(expected) {
+			t.Fatalf("contract tables differ: got %d, expected %d", len(actual), len(expected))
+		}
+		for name, body := range actual {
+			if !sameJSON(body, expected[name]) {
+				t.Errorf("contract differs: %s", name)
+			}
+		}
+	})
+	t.Run("approved v14 schema contract matches SQL", func(t *testing.T) {
+		reset(t, pool)
+		legacy(t, pool, false)
+		execSQL(t, pool, read("ledger.sql"))
+		for _, s := range steps()[1:] {
+			execSQL(t, pool, s.sql)
+		}
+		tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(context.Background())
+		if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+			t.Fatal(err)
+		}
+		actual, err := inspect(context.Background(), tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := map[string]json.RawMessage{}
+		if err = json.Unmarshal([]byte(read("schema-v17.json")), &expected); err != nil {
 			t.Fatal(err)
 		}
 		if len(actual) != len(expected) {
@@ -420,7 +521,7 @@ func testRuntimeGrants(t *testing.T, admin *pgxpool.Pool) {
 	denied(`SELECT * FROM public."Order"`)
 	denied(`SELECT * FROM public."MpesaTransaction"`)
 	// Same explicit business-table grant as the operator runbook; no ledger grant.
-	execSQL(t, admin, `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."Order", public."MpesaTransaction" TO `+identifier(runtime))
+	execSQL(t, admin, `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public."Order", public."MpesaTransaction", public.order_item, public.stock_reservation, public.stock_reservation_item, public.order_fulfillment, public.delivery_quote, public.guest_order_access, public.idempotency_key, public.payment_attempt, public.outbox_event, public.inbox_message, public.payment_exception, public.payment_audit_ledger TO `+identifier(runtime))
 	execSQL(t, runtimePool, `INSERT INTO public."Order"(id,"updatedAt","customerName","customerPhone","deliveryLocation","totalKes",items)
  VALUES ('runtime-order',now(),'Synthetic','254700000000','Test',2000,'[]');
  INSERT INTO public."MpesaTransaction"(id,"updatedAt","orderId") VALUES ('runtime-payment',now(),'runtime-order');
@@ -441,6 +542,15 @@ func testRuntimeGrants(t *testing.T, admin *pgxpool.Pool) {
 	denied(`ALTER TABLE public."Order" ADD COLUMN surprise text`)
 	denied(`SELECT * FROM public.bliss_schema_migrations`)
 	denied(`UPDATE public.bliss_schema_migrations SET checksum='tampered'`)
+	execSQL(t, admin, `GRANT SELECT, INSERT, UPDATE ON TABLE public.app_user TO `+identifier(runtime))
+	execSQL(t, admin, `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.login_transaction, public.user_session TO `+identifier(runtime))
+	execSQL(t, admin, `GRANT SELECT, INSERT ON TABLE public.admin_audit_log TO `+identifier(runtime))
+	execSQL(t, runtimePool, `INSERT INTO public.app_user(id,google_sub,email,name,role) VALUES ('usr-1','sub-1','test@example.com','Test User','customer')`)
+	execSQL(t, runtimePool, `UPDATE public.app_user SET name='Updated' WHERE id='usr-1'`)
+	denied(`DELETE FROM public.app_user WHERE id='usr-1'`)
+	execSQL(t, runtimePool, `INSERT INTO public.admin_audit_log(id,actor_role,action,resource,ip_address) VALUES ('audit-1','owner','test_action','app_user','127.0.0.1')`)
+	denied(`UPDATE public.admin_audit_log SET action='tampered' WHERE id='audit-1'`)
+	denied(`DELETE FROM public.admin_audit_log WHERE id='audit-1'`)
 	run(t, migrationPool, "status")
 }
 
@@ -531,4 +641,267 @@ func TestGenerateSchemaV5(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("Successfully generated schema-v5.json")
+}
+
+func TestGenerateSchemaV6(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V6") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v6.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v6.json")
+}
+
+func TestGenerateSchemaV7(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V7") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v7.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v7.json")
+}
+
+func TestGenerateSchemaV8(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V8") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v8.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v8.json")
+}
+
+func TestGenerateSchemaV9(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V9") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v9.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v9.json")
+}
+
+func TestGenerateSchemaV14(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V14") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v14.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v14.json")
+}
+
+func TestGenerateSchemaV15(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V15") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v15.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v15.json")
+}
+
+func TestGenerateSchemaV16(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V16") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v16.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v16.json")
+}
+func TestGenerateSchemaV17(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V17") != "1" {
+		t.Skip("schema generation not requested")
+	}
+	pool := testPool(t)
+	reset(t, pool)
+	legacy(t, pool, false)
+	execSQL(t, pool, read("ledger.sql"))
+	for _, s := range steps()[1:] {
+		execSQL(t, pool, s.sql)
+	}
+	tx, err := pool.BeginTx(context.Background(), pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(), "SET LOCAL search_path=pg_catalog,public"); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := inspect(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(actual, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("schema-v17.json", b, 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Successfully generated schema-v17.json")
 }

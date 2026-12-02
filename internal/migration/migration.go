@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed sql/*.sql schema.sql schema.json schema-v2.json schema-v3.json schema-v4.json schema-v5.json ledger.sql prisma.sql
+//go:embed sql/*.sql schema.sql schema*.json ledger.sql prisma.sql
 var assets embed.FS
 
 const LockID int64 = 477418744910
@@ -33,6 +33,17 @@ type Result struct {
 type step struct {
 	version int64
 	sql     string
+}
+
+func schemaFileForVersion(version int) string {
+	const latestSchemaVersion = 17
+	if version <= 1 {
+		return "schema.json"
+	}
+	if version >= latestSchemaVersion {
+		version = latestSchemaVersion
+	}
+	return fmt.Sprintf("schema-v%d.json", version)
 }
 
 func read(name string) string {
@@ -51,6 +62,18 @@ func steps() []step {
 		{3, normalized(read("sql/0003_orders.sql"))},
 		{4, normalized(read("sql/0004_delivery_quotes.sql"))},
 		{5, normalized(read("sql/0005_guest_access.sql"))},
+		{6, normalized(read("sql/0006_payment_attempts_idempotency.sql"))},
+		{7, normalized(read("sql/0007_transactional_outbox_inbox.sql"))},
+		{8, normalized(read("sql/0008_payment_reconciliation_exceptions.sql"))},
+		{9, normalized(read("sql/0009_admin_identity_sessions_audit.sql"))},
+		{10, normalized(read("sql/0010_order_assignment.sql"))},
+		{11, normalized(read("sql/0011_customer_order_access.sql"))},
+		{12, normalized(read("sql/0012_drop_manager_role.sql"))},
+		{13, normalized(read("sql/0013_employee_inventory_permission.sql"))},
+		{14, normalized(read("sql/0014_unused_perfume_exchanges.sql"))},
+		{15, normalized(read("sql/0015_reconciled_reports_and_funnel.sql"))},
+		{16, normalized(read("sql/0016_kafka_analytics_read_models.sql"))},
+		{17, normalized(read("sql/0017_counter_order.sql"))},
 	}
 }
 
@@ -118,7 +141,7 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 	}
 	// Stabilize existing relations against DDL and writes for consistent inventory/adoption.
 	for name := range tables {
-		if name != "Order" && name != "MpesaTransaction" && name != "_prisma_migrations" && name != "bliss_schema_migrations" && name != "catalog_settings" && name != "catalog_product" && name != "stock_control" && name != "stock_batch" && name != "stock_entry" && name != "stock_approval" && name != "order_item" && name != "stock_reservation" && name != "stock_reservation_item" && name != "order_fulfillment" && name != "delivery_quote" && name != "guest_order_access" {
+		if name != "Order" && name != "MpesaTransaction" && name != "_prisma_migrations" && name != "bliss_schema_migrations" && name != "catalog_settings" && name != "catalog_product" && name != "stock_control" && name != "stock_batch" && name != "stock_entry" && name != "stock_approval" && name != "order_item" && name != "stock_reservation" && name != "stock_reservation_item" && name != "order_fulfillment" && name != "delivery_quote" && name != "guest_order_access" && name != "idempotency_key" && name != "payment_attempt" && name != "outbox_event" && name != "inbox_message" && name != "payment_exception" && name != "payment_audit_ledger" && name != "app_user" && name != "login_transaction" && name != "user_session" && name != "admin_audit_log" && name != "order_assignment" && name != "exchange_request" && name != "exchange_item" && name != "analytics_funnel_event" && name != "analytics_consumer_dedup" && name != "analytics_consumer_checkpoint" && name != "analytics_order_fact" && name != "analytics_exchange_fact" && name != "analytics_payment_correction_fact" {
 			return Result{}, reject("unrecognized public schema; no changes applied")
 		}
 		if _, err = tx.Exec(ctx, "LOCK TABLE public."+pgx.Identifier{name}.Sanitize()+" IN SHARE ROW EXCLUSIVE MODE NOWAIT"); err != nil {
@@ -129,15 +152,8 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 	if err != nil {
 		return Result{}, err
 	}
-	expected := map[string]json.RawMessage{}
-	if err = json.Unmarshal([]byte(read("schema-v5.json")), &expected); err != nil {
-		return Result{}, err
-	}
-	for name, actual := range tables {
-		if !sameJSON(actual, expected[name]) {
-			return Result{}, reject("schema mismatch; no changes applied")
-		}
-	}
+	// Validate against the verified ledger version below. Comparing older tables
+	// with the latest snapshot here would reject legitimate ALTER TABLE upgrades.
 	_, orders := tables["Order"]
 	_, payments := tables["MpesaTransaction"]
 	_, prisma := tables["_prisma_migrations"]
@@ -190,16 +206,7 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 		result.State = "current"
 	}
 	// Validate the exact schema for the applied version, including missing tables.
-	contract := "schema.json"
-	if applied == 2 {
-		contract = "schema-v2.json"
-	} else if applied == 3 {
-		contract = "schema-v3.json"
-	} else if applied == 4 {
-		contract = "schema-v4.json"
-	} else if applied >= 5 {
-		contract = "schema-v5.json"
-	}
+	contract := schemaFileForVersion(applied)
 	versionSchema := map[string]json.RawMessage{}
 	if err = json.Unmarshal([]byte(read(contract)), &versionSchema); err != nil {
 		return Result{}, err
@@ -258,6 +265,29 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 		}
 		if _, err = tx.Exec(ctx, "INSERT INTO public.bliss_schema_migrations(version,checksum,origin) VALUES ($1,$2,$3)", migration.version, checksum(migration.sql), origin); err != nil {
 			return Result{}, err
+		}
+	}
+	// Verify the result before committing any DDL or migration history.
+	if len(migrations) >= len(steps()) {
+		actual, inspectErr := inspect(ctx, tx)
+		if inspectErr != nil {
+			return Result{}, inspectErr
+		}
+		latest := map[string]json.RawMessage{}
+		if err = json.Unmarshal([]byte(read(schemaFileForVersion(len(migrations)))), &latest); err != nil {
+			return Result{}, err
+		}
+		for name := range latest {
+			if name != "_prisma_migrations" {
+				if _, ok := actual[name]; !ok {
+					return Result{}, reject("post-migration schema mismatch; no changes applied")
+				}
+			}
+		}
+		for name, body := range actual {
+			if !sameJSON(body, latest[name]) {
+				return Result{}, reject("post-migration schema mismatch; no changes applied")
+			}
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {

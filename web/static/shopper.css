@@ -1,0 +1,391 @@
+.shopper-profile {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 0.65rem;
+  align-items: center;
+  font-size: 0.85rem;
+  color: #c9bfb1;
+}
+.shopper-profile img {
+  border-radius: 50%;
+  border: 1px solid #72634e;
+}
+.shopper-profile a {
+  color: #d8c4a1;
+  text-decoration: none;
+}
+.shopper-profile a:hover {
+  color: #e6d3b4;
+}
+.shopper-profile > img:not([hidden]) { grid-column: 1; grid-row: 1; }
+.shopper-profile > span#shopperName:not([hidden]) {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #f7f3eb;
+  overflow-wrap: anywhere;
+}
+.shopper-profile > button,
+.shopper-profile > a {
+  grid-column: 1 / -1;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #72634e;
+  border-radius: 10px;
+  background: #241f19;
+  text-align: left;
+  text-decoration: none;
+  font-size: 0.85rem;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+.shopper-profile > button { width: 100%; color: #faf7f2; cursor: pointer; }
+.shopper-profile > button:hover,
+.shopper-profile > a:hover {
+  background: #514534;
+  border-color: #8c7b64;
+  color: #faf7f2;
+}
+.shopper-profile > span#shopperAuthMessage { grid-column: 1 / -1; color: #e6c58b; font-size: 0.8rem; }
+.shopper-deactivate-btn {
+  background: transparent !important;
+  border: 1px solid rgba(220, 38, 38, 0.4) !important;
+  color: #fca5a5 !important;
+  padding: 0.35rem 0.75rem !important;
+  border-radius: 10px !important;
+  font-size: 0.78rem !important;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.shopper-deactivate-btn:hover {
+  background: rgba(220, 38, 38, 0.15) !important;
+  border-color: rgba(220, 38, 38, 0.7) !important;
+  color: #fecaca !important;
+}
+.shopper-checkout {
+  max-width: 68rem;
+  margin: 2rem auto;
+  padding: 0 1rem 4rem;
+  color: #f7f3eb;
+}
+.shopper-checkout h1 {
+  font:
+    clamp(2rem, 5vw, 2.8rem) "Playfair Display",
+    serif;
+  color: #f7f3eb;
+  margin: 0.5rem 0 2rem;
+}
+.shopper-checkout h2 {
+  font:
+    1.45rem "Playfair Display",
+    serif;
+  color: #f7f3eb;
+  margin-bottom: 1rem;
+}
+.shopper-checkout h3 {
+  font-size: 1.1rem;
+  margin: 0.75rem 0;
+  color: #f7f3eb;
+}
+.shopper-eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #d8c4a1;
+}
+.checkout-columns {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+.shopper-panel {
+  padding: 1.5rem;
+  border: 1px solid #514636;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #2e271fe8, #181511e8);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+}
+.shopper-panel p {
+  margin: 0.75rem 0;
+  color: #c9bfb1;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.shopper-panel a {
+  color: #d8c4a1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.shopper-panel a:hover {
+  color: #e6d3b4;
+}
+.shopper-panel label,
+.shopper-panel legend {
+  display: block;
+  margin: 1rem 0 0.4rem;
+  font-size: 0.88rem;
+  color: #f7f3eb;
+}
+.shopper-panel input:not([type="radio"]),
+.shopper-panel textarea {
+  box-sizing: border-box;
+  width: 100%;
+  background: #241f19;
+  color: #faf7f2;
+  border: 1px solid #72634e;
+  border-radius: 10px;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.95rem;
+  font-family: inherit;
+}
+.shopper-panel fieldset {
+  border: 0;
+  padding: 0;
+  margin: 1.25rem 0;
+}
+.shopper-panel .shopper-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #72634e;
+  border-radius: 10px;
+  background: #241f19;
+  line-height: 1.5;
+  cursor: pointer;
+  margin-bottom: 0.5rem;
+  color: #faf7f2;
+}
+.shopper-panel input[type="radio"] {
+  margin-top: 0.25rem;
+  accent-color: #d8c4a1;
+}
+.shopper-panel small {
+  display: block;
+  color: #c8bba7;
+  line-height: 1.5;
+  margin: 0.4rem 0;
+  font-size: 0.82rem;
+}
+.shopper-panel button,
+.shopper-profile button {
+  min-height: 44px;
+  border: 1px solid #72634e;
+  border-radius: 10px;
+  padding: 0.65rem 1rem;
+  background: #241f19;
+  color: #faf7f2;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+.shopper-panel button:hover:not(:disabled) {
+  background: #514534;
+  border-color: #8c7b64;
+}
+.shopper-panel button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.shopper-panel button[type="submit"] {
+  width: 100%;
+  margin-top: 1.5rem;
+  background: #d8c4a1;
+  color: #201a14;
+  border: 1px solid #d8c4a1;
+  font-weight: 600;
+}
+.shopper-panel button[type="submit"]:hover:not(:disabled) {
+  background: #e6d3b4;
+  border-color: #e6d3b4;
+}
+.shopper-total,
+.shopper-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.shopper-line {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #4b4032;
+  color: #f7f3eb;
+}
+.shopper-total {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #514636;
+  font-size: 1.05rem;
+  color: #f7f3eb;
+}
+.shopper-total strong {
+  color: #e6cfa9;
+}
+.shopper-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin: 1.25rem 0;
+}
+.shopper-message {
+  padding: 1rem;
+  border: 1px solid #d3b46f;
+  border-radius: 12px;
+  background: #342b1e;
+  color: #faf7f2;
+}
+.hold-timer {
+  font: 1.25rem monospace;
+  color: #e6c58b;
+  margin: 0.5rem 0;
+}
+.quote-card {
+  border: 1px solid #514636;
+  border-radius: 14px;
+  padding: 1.25rem;
+  margin: 1rem 0;
+  background: #241f19;
+}
+.payment-summary {
+  padding: 1rem 0;
+  border-top: 1px solid #4b4032;
+}
+.stock-badge {
+  font-size: 0.75rem;
+  margin-top: 0.5rem;
+  color: #95bf9a;
+  font-weight: 600;
+}
+.stock-badge[data-low="true"] {
+  color: #d8c4a1;
+}
+[hidden] {
+  display: none !important;
+}
+.shopper-panel :focus-visible,
+.shopper-profile :focus-visible {
+  outline: 3px solid #e6c58b;
+  outline-offset: 3px;
+}
+#attemptsHistory li {
+  margin: 0.75rem 0;
+  padding: 0.5rem;
+  border-radius: 8px;
+  background: #241f19;
+  border: 1px solid #4b4032;
+  overflow-wrap: anywhere;
+}
+.deactivate-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: #090705bd;
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 1rem;
+}
+.deactivate-modal-panel {
+  background: #211c16;
+  border: 1px solid #bba582;
+  border-radius: 18px;
+  max-width: 28rem;
+  width: 100%;
+  padding: 2rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  color: #faf7f2;
+}
+.deactivate-modal-eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #d8c4a1;
+  display: block;
+  margin-bottom: 0.5rem;
+}
+.deactivate-modal-panel h2 {
+  font:
+    1.5rem "Playfair Display",
+    serif;
+  color: #f7f3eb;
+  margin: 0 0 1rem;
+}
+.deactivate-modal-panel p {
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: #c9bfb1;
+  margin-bottom: 1.5rem;
+}
+.deactivate-warning {
+  color: #fca5a5 !important;
+  font-weight: 500;
+}
+.deactivate-error {
+  background: #36221f;
+  border: 1px solid #e89c8d;
+  color: #fca5a5;
+  padding: 0.75rem;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  margin-bottom: 1rem;
+}
+.deactivate-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+.deactivate-btn-cancel {
+  background: #241f19;
+  border: 1px solid #72634e;
+  color: #faf7f2;
+  padding: 0.55rem 1.1rem;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.deactivate-btn-cancel:hover {
+  background: #514534;
+  border-color: #8c7b64;
+}
+.deactivate-btn-confirm {
+  background: #b91c1c;
+  border: 1px solid #b91c1c;
+  color: #ffffff;
+  padding: 0.55rem 1.25rem;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.deactivate-btn-confirm:hover {
+  background: #dc2626;
+  border-color: #dc2626;
+}
+@media (max-width: 640px) {
+  .checkout-columns {
+    grid-template-columns: 1fr;
+  }
+  .shopper-panel {
+    padding: 1.15rem;
+  }
+  .shopper-actions button {
+    flex: 1 1 45%;
+  }
+  .shopper-checkout {
+    margin-top: 1rem;
+  }
+}

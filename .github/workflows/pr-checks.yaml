@@ -23,13 +23,30 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+      - name: Cache checksum-verified scanners
+        id: scanner-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/scanners
+          key: ${{ runner.os }}-scanners-${{ hashFiles('scripts/ci/install-scanners.sh') }}
       - name: Install checksum-verified scanners
         run: |
-          bash scripts/ci/install-scanners.sh "$RUNNER_TEMP/scanners"
+          if [ "${{ steps.scanner-cache.outputs.cache-hit }}" != "true" ]; then
+            bash scripts/ci/install-scanners.sh "$RUNNER_TEMP/scanners"
+          fi
           echo "$RUNNER_TEMP/scanners" >> "$GITHUB_PATH"
       - name: Scan tracked history and Go dependencies
         run: bash scripts/ci/security.sh .local/ci-security
+      - name: Validate Kubernetes base manifests (static)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .local/ci-security
+          kubectl kustomize infra/k8s/base > .local/ci-security/k8s-rendered.yaml
+          grep -q "kind: NetworkPolicy" .local/ci-security/k8s-rendered.yaml
+          grep -q "kind: HorizontalPodAutoscaler" .local/ci-security/k8s-rendered.yaml
+          grep -q "kind: Ingress" .local/ci-security/k8s-rendered.yaml
       - name: Validate contracts and prove a broken contract fails
         shell: bash
         run: |

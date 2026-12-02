@@ -56,9 +56,37 @@ func Handler(catalogStore httpapi.Catalog) http.Handler {
 			mux.Handle("GET /"+name, fileServer)
 			mux.Handle("HEAD /"+name, fileServer)
 		}
+
+		// Progressive Web App assets
+		pwaAssets := map[string]string{
+			"manifest.json": "application/manifest+json",
+			"offline.html":  "text/html; charset=utf-8",
+			"sw.js":         "application/javascript; charset=utf-8",
+		}
+		for name, contentType := range pwaAssets {
+			mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", contentType)
+				w.Header().Set("Cache-Control", "no-cache")
+				fileServer.ServeHTTP(w, r)
+			})
+		}
 	}
 
 	// Pages (both canonical paths and legacy .html aliases)
+	for _, method := range []string{"GET", "HEAD"} {
+		mux.HandleFunc(method+" /order/{id}", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Your order", "/static/checkout.js", CheckoutPage())
+		})
+	}
+	for _, path := range []string{"/admin", "/admin/orders", "/admin/counter", "/admin/exchanges", "/admin/inventory", "/admin/payments", "/admin/reports", "/admin/users", "/admin/audit-logs"} {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			render(w, r, "Dashboard", "/static/dashboard.js", DashboardPage(nil))
+		})
+		mux.HandleFunc("HEAD "+path, func(w http.ResponseWriter, r *http.Request) {
+			render(w, r, "Dashboard", "/static/dashboard.js", DashboardPage(nil))
+		})
+	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		render(w, r, "Collection", "/static/app.js", IndexPage(fetchProducts(r)))
 	})

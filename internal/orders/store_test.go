@@ -122,6 +122,9 @@ func TestCreateOrderAndPriceSnapshot(t *testing.T) {
 	if order.TotalKes != 5000 {
 		t.Fatalf("expected totalKes 5000, got %d", order.TotalKes)
 	}
+	if order.Channel != "online" {
+		t.Fatalf("expected default online channel, got %q", order.Channel)
+	}
 	if order.PaymentStatus != PaymentPending {
 		t.Fatalf("expected status %s, got %s", PaymentPending, order.PaymentStatus)
 	}
@@ -193,6 +196,84 @@ func TestCreateOrderAndPriceSnapshot(t *testing.T) {
 	ok, err = store.ValidateGuestAccess(ctx, order.ID, wrongToken)
 	if err != nil || ok {
 		t.Fatalf("expected ValidateGuestAccess with wrong token to return false, got ok=%v err=%v", ok, err)
+	}
+}
+
+func TestCounterOrderAssignmentAndAutomaticCollection(t *testing.T) {
+	pool := testPool(t)
+	store := &Store{Pool: pool}
+	ctx := context.Background()
+	setupCatalogFixture(t, pool, "p1", 4, true, nil)
+
+	_, err := pool.Exec(ctx, `INSERT INTO public.app_user(id,google_sub,email,name,role) VALUES('counter-employee','counter-google-sub','counter@example.com','Counter Employee','employee')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := validReq("p1", 2)
+	req.Channel = "counter"
+	req.AssignedEmployeeID = "counter-employee"
+	req.Customer.Delivery = "showroom_pickup"
+
+	req.CounterIdempotencyKey = "counter-recovery-key"
+	_, replay, err := store.BeginIdempotent(ctx, req.CounterIdempotencyKey, "counter:counter-employee", "create_order", "counter-test-hash", time.Hour)
+	if err != nil || replay {
+		t.Fatalf("expected fresh idempotency record, replay=%v, err=%v", replay, err)
+	}
+
+	order, err := store.CreateOrder(ctx, req)
+	if err != nil {
+		t.Fatalf("CreateOrder failed: %v", err)
+	}
+	if order.Channel != "counter" {
+		t.Fatalf("expected counter channel, got %q", order.Channel)
+	}
+	record, replay, err := store.BeginIdempotent(ctx, req.CounterIdempotencyKey, "counter:counter-employee", "create_order", "counter-test-hash", time.Hour)
+	if err != nil || !replay || record == nil {
+		t.Fatalf("expected saved checkout replay, got %v, %v", replay, err)
+	}
+	if record.ResourceID != order.ID || record.StatusCode != 201 {
+		t.Fatalf("unexpected replay record: %+v", record)
+	}
+	if !strings.Contains(record.ResponseBody, "Payment initiation is not confirmed") {
+		t.Fatal("missing payment recovery warning")
+	}
+
+	var assigned string
+	if err = pool.QueryRow(ctx, `SELECT user_id FROM public.order_assignment WHERE order_id=$1`, order.ID).Scan(&assigned); err != nil || assigned != "counter-employee" {
+		t.Fatalf("counter order assignment = %q, %v", assigned, err)
+	}
+
+	_, err = store.CreatePaymentAttempt(ctx, order.ID, "254712345678", order.TotalKes, "mpesa_stk")
+	if !errors.Is(err, ErrUnresolvedPaymentAttempt) {
+		t.Fatalf("expected unresolved payment rejection, got %v", err)
+	}
+	if err = store.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, AttemptFailed, "", "", "Initiation timed out before provider transaction ID was established"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.CreatePaymentAttempt(ctx, order.ID, "254712345678", order.TotalKes, "mpesa_stk")
+	if !errors.Is(err, ErrUnresolvedPaymentAttempt) {
+		t.Fatalf("expected ambiguous payment rejection, got %v", err)
+	}
+
+	if err = store.ConfirmPayment(ctx, order.ID, "COUNTER-RECEIPT", order.TotalKes); err != nil {
+		t.Fatalf("ConfirmPayment failed: %v", err)
+	}
+	retrieved, err := store.GetOrder(ctx, order.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retrieved.PaymentStatus != PaymentPaid || retrieved.FulfillmentStatus != FulfillmentFulfilled {
+		t.Fatalf("expected paid and collected counter order, got payment=%s fulfillment=%s", retrieved.PaymentStatus, retrieved.FulfillmentStatus)
+	}
+	if retrieved.Channel != "counter" {
+		t.Fatalf("counter channel was not exposed by GetOrder: %q", retrieved.Channel)
+	}
+	avail, err := store.GetAvailableStock(ctx, "p1")
+	if err != nil || avail != 2 {
+		t.Fatalf("expected remaining stock 2, got %d (err: %v)", avail, err)
+	}
+	if retrieved.Reservation.Status != ReservationCommitted {
+		t.Fatalf("expected committed reservation, got %s", retrieved.Reservation.Status)
 	}
 }
 
@@ -754,5 +835,305 @@ func TestConfirmPaymentDeliveryQuoteGate(t *testing.T) {
 	ord, err := store.GetOrder(ctx, order.ID)
 	if err != nil || ord.PaymentStatus != PaymentPaid {
 		t.Fatalf("expected order PAID, got %+v (err: %v)", ord, err)
+	}
+}
+
+func TestIdempotencyLifecycle(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	setupCatalogFixture(t, pool, "p1", 10, true, nil)
+	store := &Store{Pool: pool}
+
+	key := "idemp-key-test-1"
+	scope := "guest"
+	op := "create_order"
+	hash1 := CanonicalRequestHash([]byte(`{"items":[{"id":"p1","qty":1}]}`))
+	hash2 := CanonicalRequestHash([]byte(`{"items":[{"id":"p1","qty":2}]}`))
+
+	// 1. Initial BeginIdempotent: should allow new operation
+	rec, isReplay, err := store.BeginIdempotent(ctx, key, scope, op, hash1, time.Hour)
+	if err != nil || isReplay || rec == nil || rec.Status != IdempotencyInProgress {
+		t.Fatalf("expected initial BeginIdempotent to succeed, got rec=%+v, replay=%v, err=%v", rec, isReplay, err)
+	}
+
+	// 2. Concurrent request with same key while in_progress: must return ErrIdempotencyInProgress
+	_, _, err = store.BeginIdempotent(ctx, key, scope, op, hash1, time.Hour)
+	if !errors.Is(err, ErrIdempotencyInProgress) {
+		t.Fatalf("expected ErrIdempotencyInProgress for concurrent call, got %v", err)
+	}
+
+	// 3. Complete the operation
+	err = store.CompleteIdempotent(ctx, key, scope, op, 201, map[string]string{"Content-Type": "application/json"}, `{"orderId":"ord-123"}`, "ord-123")
+	if err != nil {
+		t.Fatalf("failed to complete idempotency key: %v", err)
+	}
+
+	// 4. Identical replay: same hash must return isReplay=true with cached body
+	recReplay, isReplay, err := store.BeginIdempotent(ctx, key, scope, op, hash1, time.Hour)
+	if err != nil || !isReplay || recReplay.StatusCode != 201 || recReplay.ResponseBody != `{"orderId":"ord-123"}` {
+		t.Fatalf("expected successful replay, got rec=%+v, replay=%v, err=%v", recReplay, isReplay, err)
+	}
+
+	// 5. Changed payload: different hash must return ErrIdempotencyConflict (HTTP 409)
+	_, _, err = store.BeginIdempotent(ctx, key, scope, op, hash2, time.Hour)
+	if !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("expected ErrIdempotencyConflict on changed body, got %v", err)
+	}
+
+	// 5b. Calling FailIdempotent on an already completed key must NOT downgrade it to failed
+	err = store.FailIdempotent(ctx, key, scope, op)
+	if err != nil {
+		t.Fatalf("FailIdempotent returned error: %v", err)
+	}
+	recAfterFail, isReplay, err := store.BeginIdempotent(ctx, key, scope, op, hash1, time.Hour)
+	if err != nil || !isReplay || recAfterFail.Status != IdempotencyCompleted {
+		t.Fatalf("expected completed key to remain completed despite FailIdempotent call, got %+v (replay=%v, err=%v)", recAfterFail, isReplay, err)
+	}
+
+	// 6. Failed operation handling: when marked failed, subsequent request with that key can retry
+	failKey := "idemp-fail-key"
+	_, _, err = store.BeginIdempotent(ctx, failKey, scope, op, hash1, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.FailIdempotent(ctx, failKey, scope, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryRec, isReplay, err := store.BeginIdempotent(ctx, failKey, scope, op, hash1, time.Hour)
+	if err != nil || isReplay || retryRec.Status != IdempotencyInProgress {
+		t.Fatalf("expected failed key to permit retry, got rec=%+v, replay=%v, err=%v", retryRec, isReplay, err)
+	}
+}
+
+func TestPaymentAttemptLifecycleAndExplicitRetry(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	setupCatalogFixture(t, pool, "p1", 10, true, nil)
+	store := &Store{Pool: pool}
+
+	// 1. Create order
+	req := CreateOrderRequest{
+		Customer: CustomerInput{
+			Name:     "Bob Test",
+			Phone:    "254711223344",
+			Location: "Mombasa Nyali",
+			Delivery: "pickup",
+			Payment:  "pay_now",
+		},
+		Items: []ItemInput{
+			{ID: "p1", Qty: 1},
+		},
+	}
+	order, err := store.CreateOrder(ctx, req)
+	if err != nil {
+		t.Fatalf("failed to create order: %v", err)
+	}
+
+	// Verify order has initial attempt #1
+	if order.LatestAttempt == nil {
+		t.Fatal("expected order to have LatestAttempt populated")
+	}
+	if order.LatestAttempt.AttemptNumber != 1 || order.LatestAttempt.Status != AttemptCreated {
+		t.Fatalf("unexpected initial attempt: %+v", order.LatestAttempt)
+	}
+
+	// 2. Query attempts
+	attempts, err := store.GetPaymentAttempts(ctx, order.ID)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("expected 1 payment attempt, got %d (err: %v)", len(attempts), err)
+	}
+
+	// 2b. Attempt to create a second attempt while attempt 1 is 'created': must fail with ErrUnresolvedPaymentAttempt
+	_, err = store.CreatePaymentAttempt(ctx, order.ID, "254711223344", order.TotalKes, "mpesa_stk")
+	if !errors.Is(err, ErrUnresolvedPaymentAttempt) {
+		t.Fatalf("expected ErrUnresolvedPaymentAttempt while attempt is created, got %v", err)
+	}
+
+	// 3. Mark attempt 1 as 'initiating'
+	err = store.UpdatePaymentAttempt(ctx, attempts[0].ID, AttemptInitiating, "TX12345", "REF67890", "")
+	if err != nil {
+		t.Fatalf("failed to update attempt: %v", err)
+	}
+
+	// 4. Attempt to create a second attempt while attempt 1 is active (initiating): must fail with ErrUnresolvedPaymentAttempt
+	_, err = store.CreatePaymentAttempt(ctx, order.ID, "254711223344", order.TotalKes, "mpesa_stk")
+	if !errors.Is(err, ErrUnresolvedPaymentAttempt) {
+		t.Fatalf("expected ErrUnresolvedPaymentAttempt while active attempt in-flight, got %v", err)
+	}
+
+	// 4b. Mark attempt 1 as 'unknown' (e.g. provider timeout): must also fail with ErrUnresolvedPaymentAttempt
+	err = store.UpdatePaymentAttempt(ctx, attempts[0].ID, AttemptUnknown, "TX12345", "REF67890", "Provider timeout")
+	if err != nil {
+		t.Fatalf("failed to update attempt to unknown: %v", err)
+	}
+	_, err = store.CreatePaymentAttempt(ctx, order.ID, "254711223344", order.TotalKes, "mpesa_stk")
+	if !errors.Is(err, ErrUnresolvedPaymentAttempt) {
+		t.Fatalf("expected ErrUnresolvedPaymentAttempt while attempt is unknown, got %v", err)
+	}
+
+	// 5. Mark attempt 1 as 'failed'
+	err = store.UpdatePaymentAttempt(ctx, attempts[0].ID, AttemptFailed, "", "", "User cancelled on phone")
+	if err != nil {
+		t.Fatalf("failed to mark attempt failed: %v", err)
+	}
+
+	// 6. Explicit retry creates attempt #2
+	att2, err := store.CreatePaymentAttempt(ctx, order.ID, "254711223344", order.TotalKes, "mpesa_stk")
+	if err != nil {
+		t.Fatalf("failed to create retry payment attempt: %v", err)
+	}
+	if att2.AttemptNumber != 2 || att2.Status != AttemptCreated {
+		t.Fatalf("expected attempt #2 created, got %+v", att2)
+	}
+
+	// 7. GetLatestPaymentAttempt returns attempt #2
+	latest, err := store.GetLatestPaymentAttempt(ctx, order.ID)
+	if err != nil || latest.ID != att2.ID || latest.AttemptNumber != 2 {
+		t.Fatalf("expected latest attempt to be #2, got %+v (err: %v)", latest, err)
+	}
+
+	// 8. Confirm payment for order
+	err = store.ConfirmPayment(ctx, order.ID, "MPESARECEIPT99", order.TotalKes)
+	if err != nil {
+		t.Fatalf("failed to confirm payment: %v", err)
+	}
+
+	// Verify that latest attempt was updated to SUCCEEDED with provider transaction ID
+	latestAfterPaid, err := store.GetLatestPaymentAttempt(ctx, order.ID)
+	if err != nil {
+		t.Fatalf("failed to get latest attempt after payment: %v", err)
+	}
+	if latestAfterPaid.Status != AttemptSucceeded || latestAfterPaid.ProviderTransactionID != "MPESARECEIPT99" {
+		t.Fatalf("expected latest attempt SUCCEEDED with receipt MPESARECEIPT99, got %+v", latestAfterPaid)
+	}
+
+	// 9. Retry on PAID order must fail with ErrOrderAlreadyPaid
+	_, err = store.CreatePaymentAttempt(ctx, order.ID, "254711223344", order.TotalKes, "mpesa_stk")
+	if !errors.Is(err, ErrOrderAlreadyPaid) {
+		t.Fatalf("expected ErrOrderAlreadyPaid on paid order, got %v", err)
+	}
+}
+
+func TestFindPaymentAttemptHelpers(t *testing.T) {
+	ctx := context.Background()
+	pool := testPool(t)
+	setupCatalogFixture(t, pool, "p1", 10, true, nil)
+	store := &Store{Pool: pool}
+
+	req := CreateOrderRequest{
+		Customer: CustomerInput{
+			Name:     "Alice Helper",
+			Phone:    "254700112233",
+			Location: "Westlands",
+			Delivery: "pickup",
+			Payment:  "pay_now",
+		},
+		Items: []ItemInput{
+			{ID: "p1", Qty: 1},
+		},
+	}
+	order, err := store.CreateOrder(ctx, req)
+	if err != nil {
+		t.Fatalf("failed to create order: %v", err)
+	}
+
+	// 1. Initial attempt is 'created'. FindInFlightPaymentAttempt finds 'created', 'initiating', 'accepted', 'unknown'
+	inFlight, err := store.FindInFlightPaymentAttempt(ctx, "254700112233", order.TotalKes, 10*time.Minute)
+	if err != nil || inFlight == nil || inFlight.ID != order.LatestAttempt.ID {
+		t.Fatalf("expected in-flight attempt found for created status, got %+v (err: %v)", inFlight, err)
+	}
+
+	// 2. Update attempt to initiating with provider tx & ref IDs
+	err = store.UpdatePaymentAttempt(ctx, order.LatestAttempt.ID, AttemptInitiating, "NCBA_TX_999", "NCBA_REF_888", "")
+	if err != nil {
+		t.Fatalf("failed to update attempt: %v", err)
+	}
+
+	// Now in-flight attempt should still be found
+	inFlight, err = store.FindInFlightPaymentAttempt(ctx, "254700112233", order.TotalKes, 10*time.Minute)
+	if err != nil || inFlight == nil || inFlight.ID != order.LatestAttempt.ID {
+		t.Fatalf("expected in-flight attempt %+v, got %+v (err: %v)", order.LatestAttempt, inFlight, err)
+	}
+
+	// 3. FindPaymentAttemptByProviderTx by transaction ID and reference ID
+	byTx, err := store.FindPaymentAttemptByProviderTx(ctx, "NCBA_TX_999")
+	if err != nil || byTx == nil || byTx.ID != order.LatestAttempt.ID {
+		t.Fatalf("expected attempt found by provider tx ID, got %+v (err: %v)", byTx, err)
+	}
+	byRef, err := store.FindPaymentAttemptByProviderTx(ctx, "NCBA_REF_888")
+	if err != nil || byRef == nil || byRef.ID != order.LatestAttempt.ID {
+		t.Fatalf("expected attempt found by provider ref ID, got %+v (err: %v)", byRef, err)
+	}
+	nonExistent, err := store.FindPaymentAttemptByProviderTx(ctx, "DOES_NOT_EXIST")
+	if !errors.Is(err, ErrAttemptNotFound) || nonExistent != nil {
+		t.Fatalf("expected ErrAttemptNotFound for non-existent provider tx, got %+v (err: %v)", nonExistent, err)
+	}
+
+	// 4. FindReceiptOrder should be empty string before confirmation
+	receiptOrder, err := store.FindReceiptOrder(ctx, "NCBA_RECEIPT_777")
+	if err != nil || receiptOrder != "" {
+		t.Fatalf("expected empty receipt order, got %q (err: %v)", receiptOrder, err)
+	}
+
+	// 5. Confirm payment with receipt
+	err = store.ConfirmPayment(ctx, order.ID, "NCBA_RECEIPT_777", order.TotalKes)
+	if err != nil {
+		t.Fatalf("failed to confirm payment: %v", err)
+	}
+
+	// FindReceiptOrder should now return the order ID
+	receiptOrder, err = store.FindReceiptOrder(ctx, "NCBA_RECEIPT_777")
+	if err != nil || receiptOrder != order.ID {
+		t.Fatalf("expected receipt order ID %q, got %q (err: %v)", order.ID, receiptOrder, err)
+	}
+}
+
+func TestStore_InitializeActiveReservationsTelemetry_NilSafe(t *testing.T) {
+	var s *Store
+	if err := s.InitializeActiveReservationsTelemetry(context.Background()); err != nil {
+		t.Fatalf("expected nil error for nil store, got %v", err)
+	}
+	emptyStore := &Store{}
+	if err := emptyStore.InitializeActiveReservationsTelemetry(context.Background()); err != nil {
+		t.Fatalf("expected nil error for empty store, got %v", err)
+	}
+}
+
+func TestStore_InitializeActiveReservationsTelemetry(t *testing.T) {
+	pool := testPool(t)
+	store := &Store{Pool: pool}
+	ctx := context.Background()
+
+	now := time.Now().UTC()
+	for _, ordID := range []string{"ord-tel-1", "ord-tel-2", "ord-tel-3", "ord-tel-4"} {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO public."Order" (id, "customerName", "customerPhone", "deliveryLocation", "totalKes", items, "updatedAt")
+			VALUES ($1, 'Test Customer', '254712345678', 'Nairobi', 1000, '[]'::jsonb, now())
+		`, ordID)
+		if err != nil {
+			t.Fatalf("failed to insert prerequisite order %s: %v", ordID, err)
+		}
+	}
+
+	_, err := pool.Exec(ctx, `
+		INSERT INTO public.stock_reservation (id, order_id, status, expires_at, created_at)
+		VALUES
+			(gen_random_uuid(), 'ord-tel-1', 'active', $1, $2),
+			(gen_random_uuid(), 'ord-tel-2', 'active', $3, $4),
+			(gen_random_uuid(), 'ord-tel-3', 'active', $5, $6),
+			(gen_random_uuid(), 'ord-tel-4', 'released', $7, $8)
+	`,
+		now.Add(10*time.Minute), now,
+		now.Add(5*time.Minute), now,
+		now.Add(-2*time.Minute), now.Add(-10*time.Minute),
+		now.Add(10*time.Minute), now,
+	)
+	if err != nil {
+		t.Fatalf("failed to insert test reservations: %v", err)
+	}
+
+	if err := store.InitializeActiveReservationsTelemetry(ctx); err != nil {
+		t.Fatalf("InitializeActiveReservationsTelemetry failed: %v", err)
 	}
 }

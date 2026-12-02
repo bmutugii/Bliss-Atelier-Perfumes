@@ -1,217 +1,34 @@
 package web
 
 templ CheckoutPage() {
-    <main class="max-w-4xl mx-auto px-4 py-10">
-        <div class="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-6 items-start">
-            <div class="glass-panel p-6">
-                <h2 class="text-lg font-semibold text-white mb-4">Order Summary</h2>
-                <div id="checkoutItems" class="space-y-1 text-sm mb-4"></div>
-                <div
-                    class="border-t border-white/10 pt-4 flex items-center justify-between"
-                >
-                    <span class="text-gray-300 font-medium">Total</span>
-                    <span class="text-white font-semibold text-base">
-                        KES <span id="checkoutTotal">0</span>
-                    </span>
-                </div>
-            </div>
-            <div class="glass-panel p-6 sm:p-8">
-                <h1 class="text-2xl sm:text-3xl font-display text-white mb-6">
-                    Checkout
-                </h1>
-                <form id="checkoutForm" class="space-y-5">
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label class="text-sm block mb-1">Full name</label>
-                            <input
-                                name="name"
-                                required
-                                class="w-full glass-field rounded-2xl px-4 py-2.5 text-sm"
-                                placeholder="Jane Doe"
-                            />
-                        </div>
-                        <div>
-                            <label class="text-sm block mb-1">Phone (for delivery)</label>
-                            <input
-                                name="phone"
-                                required
-                                class="w-full glass-field rounded-2xl px-4 py-2.5 text-sm"
-                                placeholder="07xx..."
-                            />
-                        </div>
-                    </div>
-                    <div>
-                        <label class="text-sm block mb-1">Delivery location</label>
-                        <input
-                            name="location"
-                            required
-                            class="w-full glass-field rounded-2xl px-4 py-2.5 text-sm"
-                            placeholder="Mombasa, Likoni..."
-                        />
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label class="text-sm block mb-1">Delivery option</label>
-                            <select
-                                name="delivery"
-                                class="w-full glass-field rounded-2xl px-4 py-2.5 text-sm"
-                            >
-                                <option value="pickup">Pickup</option>
-                                <option value="delivery">Delivery</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="text-sm block mb-1">Notes</label>
-                            <input
-                                name="notes"
-                                class="w-full glass-field rounded-2xl px-4 py-2.5 text-sm"
-                                placeholder="Gift wrap, call on arrival..."
-                            />
-                        </div>
-                    </div>
-                    <div class="space-y-2">
-                        <label class="text-sm block mb-1">Payment</label>
-                        <div class="grid grid-cols-1 gap-3">
-                            <label class="payment-option-card selected" id="payNowCard">
-                                <input
-                                    type="radio"
-                                    name="payment"
-                                    value="pay_now"
-                                    class="sr-only"
-                                    checked
-                                />
-                                <span class="payment-option-icon">
-                                    <svg
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        viewBox="0 0 24 24"
-                                        class="w-5 h-5"
-                                        fill="currentColor"
-                                    >
-                                        <path
-                                            d="M4.75 6A2.75 2.75 0 0 0 2 8.75v6.5A2.75 2.75 0 0 0 4.75 18h14.5A2.75 2.75 0 0 0 22 15.25v-6.5A2.75 2.75 0 0 0 19.25 6H4.75Zm0 1.5h14.5c.69 0 1.25.56 1.25 1.25V10H3.5V8.75c0-.69.56-1.25 1.25-1.25Zm-1.25 5.5h16.5v2.25c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25V13Z"
-                                        />
-                                    </svg>
-                                </span>
-                                <span class="payment-option-text">
-                                    <span class="payment-option-title">M-Pesa (Payment before dispatch)</span>
-                                    <span class="payment-option-sub">Prompt sent to your phone to verify payment before dispatch</span>
-                                </span>
-                                <span class="payment-option-check">
-                                    <svg
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        viewBox="0 0 24 24"
-                                        width="14"
-                                        height="14"
-                                        fill="currentColor"
-                                    >
-                                        <path
-                                            d="M20.28 5.72a.75.75 0 0 0-1.06 0L9 15.94 4.78 11.72a.75.75 0 0 0-1.06 1.06l4.75 4.75a.75.75 0 0 0 1.06 0l10.75-10.75a.75.75 0 0 0 0-1.06Z"
-                                        />
-                                    </svg>
-                                </span>
-                            </label>
-                        </div>
-                        <div
-                            id="payNowNotice"
-                            class="rounded-2xl px-4 py-3 bg-[rgba(212,175,55,0.07)] border border-[rgba(212,175,55,0.2)] text-xs text-[var(--gold-soft)]"
-                        >
-                            Payment is verified before dispatch. An M-Pesa STK prompt will be sent to your phone upon placing your order.
-                        </div>
-                    </div>
-                    <button
-                        type="submit"
-                        class="w-full py-3 rounded-2xl gold-btn font-medium"
-                    >
-                        Place Order
-                    </button>
-                    <div
-                        id="orderSuccess"
-                        class="hidden rounded-2xl overflow-hidden border border-[rgba(212,175,55,0.25)]"
-                    >
-                        <div class="p-5 bg-[rgba(212,175,55,0.07)] space-y-2 text-center">
-                            <p
-                                id="orderStatusLabel"
-                                class="text-[var(--gold-soft)] text-xs tracking-[0.4em] uppercase"
-                            >
-                                Order Confirmed
-                            </p>
-                            <h4
-                                id="orderStatusTitle"
-                                class="text-xl font-display text-white"
-                            >
-                                Thank you for shopping with us!
-                            </h4>
-                            <p id="orderStatusMessage" class="text-sm text-gray-400">
-                                Your order has been saved. We'll be in touch shortly to
-                                confirm and process it.
-                            </p>
-                            <p class="text-xs text-gray-500 pt-1">
-                                Redirecting you back to the collection in a moment…
-                            </p>
-                        </div>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </main>
-    <div
-        id="stkOverlay"
-        class="hidden fixed inset-0 z-[999] flex items-center justify-center p-4"
-        style="background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(8px)"
-    >
-        <div
-            class="glass-panel w-full max-w-sm rounded-3xl p-8 flex flex-col items-center gap-5 text-center"
-            style="border: 1px solid var(--glass-border)"
-        >
-            <div id="stkSpinner" class="relative w-16 h-16">
-                <svg
-                    class="animate-spin w-16 h-16 text-[var(--gold-primary)]"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                >
-                    <circle
-                        class="opacity-20"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        stroke-width="3"
-                    />
-                    <path
-                        class="opacity-80"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                    />
-                </svg>
-            </div>
-            <p
-                class="text-xs tracking-[0.35em] uppercase text-[var(--gold-soft)] opacity-70"
-            >
-                M-Pesa Payment
-            </p>
-            <h3
-                id="stkStatusText"
-                class="font-display text-xl text-white leading-snug"
-            >
-                Check your phone
-            </h3>
-            <p id="stkSubText" class="text-sm text-gray-400 leading-relaxed">
-                Enter your M-Pesa PIN when prompted to complete payment.
-            </p>
-            <div id="stkDots" class="flex gap-2">
-                <span
-                    class="w-2 h-2 rounded-full bg-[var(--gold-primary)] animate-bounce"
-                    style="animation-delay: 0s"
-                ></span>
-                <span
-                    class="w-2 h-2 rounded-full bg-[var(--gold-primary)] animate-bounce"
-                    style="animation-delay: 0.15s"
-                ></span>
-                <span
-                    class="w-2 h-2 rounded-full bg-[var(--gold-primary)] animate-bounce"
-                    style="animation-delay: 0.3s"
-                ></span>
-            </div>
-        </div>
-    </div>
+ <main class="shopper-checkout">
+  <p class="shopper-eyebrow">Bliss Atelier · Mombasa</p>
+  <h1>Make it your signature</h1>
+  <p id="checkoutMessage" class="shopper-message" role="status" aria-live="polite" hidden></p>
+  <div id="checkoutWorkspace" class="checkout-columns">
+   <aside class="atelier-panel shopper-panel"><h2>Your selection</h2><div id="checkoutItems"></div><p class="shopper-total">Items subtotal <strong>KES <span id="checkoutTotal">—</span></strong></p><p>Delivery transport is quoted separately before payment.</p><a href="/cart">Edit your cart</a></aside>
+   <section class="atelier-panel shopper-panel">
+    <h2>Your details</h2>
+    <form id="checkoutForm">
+     <label for="customerName">Full name</label><input id="customerName" name="name" autocomplete="name" maxlength="100" required/>
+     <label for="customerPhone">M-Pesa phone</label><input id="customerPhone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="0712 345 678" maxlength="20" required/><small>Use 07XXXXXXXX or 2547XXXXXXXX.</small>
+     <fieldset><legend>How would you like your perfume?</legend><label class="shopper-choice"><input type="radio" name="delivery" value="pickup" checked/>Store pickup · Mombasa Atelier · Free</label><label class="shopper-choice"><input type="radio" name="delivery" value="delivery"/>Delivery · Mombasa / Kenya · Transport quoted separately</label></fieldset>
+     <div id="deliveryAddress" hidden><label for="customerLocation">Delivery address or location</label><input id="customerLocation" name="location" autocomplete="street-address" maxlength="200" placeholder="Area, road and building"/></div>
+     <label for="customerNotes">Notes or landmarks (optional)</label><textarea id="customerNotes" name="notes" rows="3" maxlength="500"></textarea>
+     <fieldset><legend>Payment</legend><label class="shopper-choice"><input type="radio" name="payment" value="pay_now" checked/>M-Pesa · Payment before dispatch</label><small id="paymentPolicy">Delivery orders wait for your acceptance of the transport quote before payment.</small></fieldset>
+     <button id="placeOrder" type="submit" class="gold-btn" data-mutation>Place Order</button>
+    </form>
+   </section>
+  </div>
+  <section id="orderJourney" class="atelier-panel shopper-panel" hidden aria-labelledby="journeyTitle">
+   <p class="shopper-eyebrow">Your atelier order</p><h2 id="journeyTitle">Order saved</h2><p id="journeyOrderID"></p>
+   <p id="holdTimer" class="hold-timer" role="timer" aria-live="off"></p><p id="holdExpired" role="status" hidden>Reservation Hold Expired. Check payment status before starting a new order.</p>
+   <div id="savedItems"></div>
+   <section id="quoteCard" class="quote-card" hidden><h3>Delivery transport</h3><p id="quoteState"></p><p id="quoteFee"></p><p id="quoteNotes"></p><p id="quoteTimer" role="timer"></p><label id="quoteReasonLabel" for="quoteReason">Reason if declining (optional)</label><input id="quoteReason" maxlength="500"/><div class="shopper-actions"><button id="acceptQuote" type="button" class="gold-btn" data-mutation hidden>Accept quote</button><button id="rejectQuote" type="button" data-mutation hidden>Reject quote</button></div><p id="pickupSuggestion" hidden>Prefer free store pickup? Keep this order and its reservation.</p><button id="switchPickup" type="button" data-mutation hidden>Switch to free store pickup</button></section>
+   <div class="payment-summary"><p id="payableTotal"></p><p id="courierTotal"></p><h3 id="paymentTitle">Checking payment</h3><p id="paymentMessage" role="status" aria-live="polite"></p><p id="paymentReceipt"></p></div>
+   <div class="shopper-actions"><button id="payOrder" type="button" class="gold-btn" data-mutation hidden>Pay with M-Pesa</button><button id="refreshOrder" type="button">Check status</button><button id="restartOrder" type="button" hidden>Restart Order</button><a href="/">Continue shopping</a></div>
+   <details><summary>Payment attempts</summary><button id="refreshAttempts" type="button">Refresh history</button><ol id="attemptsHistory"></ol></details>
+   <p>Keep this browser to resume securely. Your guest access is stored on this device.</p>
+  </section>
+ </main>
 }
