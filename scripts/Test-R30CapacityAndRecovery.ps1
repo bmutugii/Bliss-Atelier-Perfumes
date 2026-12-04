@@ -40,6 +40,25 @@ function Invoke-Compose {
     return [pscustomobject]@{ Code = $code; Output = ($out -join [Environment]::NewLine).Trim() }
 }
 
+function Format-K6Summary($Summary) {
+    if ($null -eq $Summary -or $null -eq $Summary.metrics) { return $Summary }
+    foreach ($prop in $Summary.metrics.PSObject.Properties) {
+        $m = $prop.Value
+        if ($null -ne $m -and $null -ne $m.thresholds) {
+            $norm = [ordered]@{}
+            foreach ($t in $m.thresholds.PSObject.Properties) {
+                $crossed = [bool]$t.Value
+                $norm[$t.Name] = [ordered]@{
+                    crossed = $crossed
+                    passed = (-not $crossed)
+                }
+            }
+            $m.thresholds = $norm
+        }
+    }
+    return $Summary
+}
+
 function Invoke-Sql([string]$Query) {
     $res = $Query | & docker compose -f (Join-Path $repoRoot 'compose.yaml') exec -T db psql -X -At -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev
     if ($LASTEXITCODE -ne 0) { throw "psql failed for query: $Query" }
@@ -134,7 +153,7 @@ try {
     $k6Exit = $LASTEXITCODE
     if ($k6Exit -ne 0 -and $k6Exit -ne 99) { throw "k6 local run failed with exit code $k6Exit" }
 
-    $localSummary = Get-Content -Raw (Join-Path $k6OutDir 'local-summary.json') | ConvertFrom-Json
+    $localSummary = Format-K6Summary (Get-Content -Raw (Join-Path $k6OutDir 'local-summary.json') | ConvertFrom-Json)
 
     $dbActiveConns = [int](Invoke-Sql "SELECT COUNT(*) FROM pg_stat_activity WHERE datname='bliss_dev'")
     $outboxPending = [int](Invoke-Sql "SELECT COUNT(*) FROM public.outbox_event WHERE status <> 'published'")
@@ -246,7 +265,8 @@ try {
         $stagingBaseline = [ordered]@{
             targetUrl = $StagingUrl
             exitCode = $stagingExit
-            summary = (Get-Content -Raw (Join-Path $k6OutDir 'staging-summary.json') | ConvertFrom-Json)
+            thresholdsPassed = ($stagingExit -eq 0)
+            summary = Format-K6Summary (Get-Content -Raw (Join-Path $k6OutDir 'staging-summary.json') | ConvertFrom-Json)
         }
     }
 
