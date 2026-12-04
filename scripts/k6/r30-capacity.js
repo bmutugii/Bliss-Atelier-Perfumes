@@ -119,7 +119,7 @@ export default function () {
     const known = vuOrders[__VU];
     if (known) {
       const res = http.get(`${targetUrl}/api/orders/${known.id}/payment-status`, {
-        headers: vuHeaders({ 'X-Checkout-Token': known.token }),
+        headers: vuHeaders({ 'X-Guest-Token': known.token }),
       });
       record(res, false);
       check(res, { 'poll 200': (x) => x.status === 200 });
