@@ -137,6 +137,8 @@ services:
       GO_REQUIRE_SCHEMA: "false"
       GO_IO_TIMEOUT: 15s
       GO_DB_MAX_CONNECTIONS: "8"
+      GO_PUBLIC_SITE_URL: ${GO_PUBLIC_SITE_URL:-}
+      GO_SEO_INDEXING_ENABLED: ${GO_SEO_INDEXING_ENABLED:-false}
     ports: ["127.0.0.1:${BLISS_HTTP_PORT:-8080}:8080"]
     networks: [edge, private]
     secrets: [catalog_url]

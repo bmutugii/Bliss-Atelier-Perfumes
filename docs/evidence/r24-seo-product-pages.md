@@ -28,6 +28,15 @@ Status: Implementation completed; acceptance pending.
 - Local HTTP and sitemap verification: passed.
 - Git diff validation: passed.
 
+## PR #122 review fixes
+
+- SEO environment variables forwarded in both Compose files.
+- Caddy noindex headers added to API and health routes.
+- Both Compose configurations validated successfully.
+- Explicit SEO settings and disabled defaults verified.
+- Go tests, Go vet and JavaScript regression tests passed.
+- Caddy validation and runtime header tests pending: local Docker engine unavailable.
+
 ## Configuration and compatibility
 
 - GO_PUBLIC_SITE_URL
