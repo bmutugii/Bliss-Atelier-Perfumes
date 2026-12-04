@@ -2,7 +2,7 @@
 
 **Issue:** #36 (`BAP-018`)  
 **Commit:** `062f2ba` (`main`)  
-**Status:** Smoke, 40-minute steady+burst (`31,463` requests), concurrency/failure/restore drills, and non-destructive OCI staging baseline completed; 2-hour soak and latency-gate pass on `compose.yaml` default limits remain open due to `db` `256m` memory cap.
+**Status:** Smoke, 40-minute steady+burst (`31,463` requests), 2-hour soak (`17,499` requests), concurrency/failure/restore drills, and non-destructive OCI staging baseline completed; latency and error-rate gates remain failed under local Docker Desktop / `E2.1.Micro` resource constraints.
 
 ---
 
@@ -33,7 +33,7 @@
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
 | Smoke (`docs/evidence/r30-capacity-and-recovery.json`) | `10s` warmup (`5/s`), `20s` steady (`10/s`), `15s` burst (`30/s`) | 637 | 3,385.47 ms | 3,189.60 ms | 0.63% | Burst saturated `0.5` CPU / `128m` app caps |
 | Full Steady + Burst (`task-4048`) | `10s` warmup (`5/s`), `30m` steady (`10/s`), `10m` burst (`30/s`) | 31,463 (13.06/s avg; 4,589 dropped) | 3,410 ms (med 100.34 ms) | 3,280 ms (med 76.99 ms) | 1.60% (505/31,463) | Errors concentrated in `10m` `30/s` burst |
-| 2-Hour Soak (`-Profile soak`) | Attempted (`2h` @ `10/s`) | — | — | — | — | Blocked at startup: `db` (`256m` cap) hit OOM/recovery (`exit code 2`) under `pg_class` introspection + 10k-row seed |
+| 2-Hour Soak (`task-4274`, `512m` DB / `256m` app override) | `2h0m` @ `10/s` | 17,499 (2.43/s avg; 54,502 dropped) | 60,000 ms (med 6,110 ms) | 60,000 ms (med 8,380 ms) | 58.23% (10,190/17,499) | Completed `2h` soak (`0` interrupted); `poll 200` (`X-Guest-Token`) succeeded `265` times; `db` entered `57P03` recovery under Docker Desktop WSL2 (`3.728 GiB`) contention |
 
 ### 2.3 Non-Destructive OCI Staging Baseline (`http://129.151.166.196/`)
 
