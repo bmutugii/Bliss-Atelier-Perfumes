@@ -59,5 +59,18 @@
 ## 4. Bottlenecks & Open Items
 
 1. **PostgreSQL `256m` Memory Cap (`compose.yaml` / `compose.staging.yaml`):** With `shared_buffers = 128MB` and `frontend`/`api` healthchecks running `pg_class` schema introspection every 2–3s, `db` has minimal headroom above 10,000 rows and entered crash recovery (`exit code 2`) during soak startup. Raising `db` `mem_limit` to `512m–2g` and `api`/`frontend` CPU/memory caps is required before re-running the 2h soak and passing `<300ms` / `<700ms` p95 burst gates.
-2. **Per-IP Rate-Limit Collapsing Behind `frontend` Proxy:** `api` observed `frontend`'s container IP (`172.x`) rather than `X-Forwarded-For` because `compose.yaml` does not set `GO_TRUSTED_PROXIES` on `api`.
-3. **OCI `E2.1.Micro` Production Ceiling:** Tracked in issue #124 (`VM.Standard.A1.Flex` upgrade + Cloudflare edge + off-VM backups).
+2. **Per-IP Rate-Limit Collapsing Behind `frontend` Proxy:** `compose.yaml` sets `GO_TRUSTED_PROXIES` on `api`, so `api` trusts container-subnet proxies. However, `cmd/web/main.go` (`proxy.Director`) explicitly deletes incoming `Forwarded` and `X-Forwarded-For` headers (`r.Header.Del("X-Forwarded-For")`) before forwarding `/api/*` to `api:5001`, causing `api` to observe `frontend`'s container IP (`172.x`) instead of per-client forwarded headers. (In staging/production behind Caddy, `/api/*` routes directly to `api:5001`, bypassing `cmd/web`.)
+3. **Guest Polling Header (`r30-capacity.js`):** The initial `smoke` and `full` runs sent `X-Checkout-Token` on `GET /api/orders/{id}/payment-status` (`poll 200` failed `0 / 4,126`); `scripts/k6/r30-capacity.js` has been updated to send `X-Guest-Token` (matching `ExtractGuestToken` in `internal/httpapi/server.go`).
+4. **OCI `E2.1.Micro` Production Ceiling:** Tracked in issue #124 (`VM.Standard.A1.Flex` upgrade + Cloudflare edge + off-VM backups).
+
+---
+
+## 5. VM Resource-Cap Sizing & Upgrade Recommendations
+
+Do **not** remove `mem_limit` / `cpus` caps completely when running on a VM. Removing caps on a `952 MiB` `E2.1.Micro` host risks host-level swap thrashing or kernel OOM-killing `sshd`/`dockerd` (locking out SSH). Instead, keep `compose.yaml` bounded for CI (`Docker core validation`) and size `compose.staging.yaml` to the host:
+
+| Host Shape | `db` | `api` | `frontend` | `redis` | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`VM.Standard.E2.1.Micro`** (`952 MiB` RAM, 1/8 OCPU) | `384m` | `128m`, `1.0` CPU | `128m`, `1.0` CPU | `64m–96m` | Keeps total container caps under `~750 MiB` so `~200 MiB` stays reserved for Ubuntu, `dockerd`, and `sshd`. |
+| **`VM.Standard.A1.Flex`** (`12–24 GB` RAM, `2–4` OCPU, #124) | `2g–4g`, `2.0` CPU | `512m–1g`, `2.0` CPU | `512m`, `1.0` CPU | `256m` | Eliminates `db` crash-recovery OOMs and `0.5`-CPU burst throttling while still protecting the host OS from runaway leaks. |
+
