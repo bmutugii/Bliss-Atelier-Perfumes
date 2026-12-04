@@ -102,7 +102,10 @@
                                                                                 "avg":  866.4933581351348,
                                                                                 "min":  8.3778,
                                                                                 "thresholds":  {
-                                                                                                   "p(95)\u003c300":  true
+                                                                                                   "p(95)\u003c300":  {
+                                                                                                                          "crossed":  true,
+                                                                                                                          "passed":  false
+                                                                                                                      }
                                                                                                }
                                                                             },
                                                       "data_received":  {
@@ -145,7 +148,10 @@
                                                                                  "passes":  4,
                                                                                  "fails":  633,
                                                                                  "thresholds":  {
-                                                                                                    "rate\u003c0.005":  true
+                                                                                                    "rate\u003c0.005":  {
+                                                                                                                            "crossed":  true,
+                                                                                                                            "passed":  false
+                                                                                                                        }
                                                                                                 },
                                                                                  "value":  0.006279434850863423
                                                                              },
@@ -190,7 +196,10 @@
                                                                                  "p(90)":  2216.6162116000014,
                                                                                  "p(95)":  3189.6006703999983,
                                                                                  "thresholds":  {
-                                                                                                    "p(95)\u003c700":  true
+                                                                                                    "p(95)\u003c700":  {
+                                                                                                                           "crossed":  true,
+                                                                                                                           "passed":  false
+                                                                                                                       }
                                                                                                 }
                                                                              },
                                                       "vus":  {
@@ -334,7 +343,10 @@
                                                                                        "passes":  78,
                                                                                        "fails":  40,
                                                                                        "thresholds":  {
-                                                                                                          "rate\u003c0.005":  true
+                                                                                                          "rate\u003c0.005":  {
+                                                                                                                                  "crossed":  true,
+                                                                                                                                  "passed":  false
+                                                                                                                              }
                                                                                                       },
                                                                                        "value":  0.6610169491525424
                                                                                    },
@@ -410,7 +422,10 @@
                                                                                       "min":  434.91974,
                                                                                       "med":  15137.284179499999,
                                                                                       "thresholds":  {
-                                                                                                         "p(95)\u003c300":  true
+                                                                                                         "p(95)\u003c300":  {
+                                                                                                                                "crossed":  true,
+                                                                                                                                "passed":  false
+                                                                                                                            }
                                                                                                      }
                                                                                   },
                                                             "http_req_sending":  {
@@ -437,7 +452,10 @@
                                                                                        "p(90)":  0,
                                                                                        "p(95)":  0,
                                                                                        "thresholds":  {
-                                                                                                          "p(95)\u003c700":  false
+                                                                                                          "p(95)\u003c700":  {
+                                                                                                                                 "crossed":  false,
+                                                                                                                                 "passed":  true
+                                                                                                                             }
                                                                                                       }
                                                                                    },
                                                             "http_req_blocked":  {
@@ -465,6 +483,7 @@
                                                                                       "min":  434.91974
                                                                                   }
                                                         }
-                                        }
+                                        },
+                            "thresholdsPassed":  false
                         }
 }
