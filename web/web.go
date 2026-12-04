@@ -15,8 +15,43 @@ import (
 var staticFS embed.FS
 
 // Handler returns an HTTP handler that serves Templ-rendered pages and static assets.
-func Handler(catalogStore httpapi.Catalog) http.Handler {
+func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 	mux := http.NewServeMux()
+	var seo SEOOptions
+	if len(options) > 0 {
+		seo = options[0]
+	}
+	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if !seo.IndexingEnabled || seo.PublicSiteURL == "" {
+			w.Write([]byte("User-agent: *\nDisallow: /\n"))
+			return
+		}
+		w.Write([]byte("User-agent: *\nAllow: /\nSitemap: " + seo.canonicalURL("/sitemap.xml") + "\n"))
+	})
+	mux.HandleFunc("GET /sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+		if !seo.IndexingEnabled || seo.PublicSiteURL == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if catalogStore == nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		products, err := catalogStore.Products(r.Context())
+		if err != nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		data, err := seo.sitemap(products)
+		if err != nil {
+			http.Error(w, "Sitemap unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.Write(data)
+	})
 
 	fetchProducts := func(r *http.Request) []catalog.Product {
 		if catalogStore == nil {
@@ -33,10 +68,77 @@ func Handler(catalogStore httpapi.Catalog) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		products := fetchProducts(r)
-		if err := Layout(title, pageScript, products, page).Render(r.Context(), w); err != nil {
+		metadata := SEOMetadata{}
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			metadata = SEOMetadata{
+				Description:  "Explore the fragrance collection at Bliss Atelier Perfumes.",
+				CanonicalURL: seo.canonicalURL("/"),
+			}
+		}
+		if err := LayoutSEO(title, pageScript, products, metadata, page).Render(r.Context(), w); err != nil {
 			http.Error(w, "render error", http.StatusInternalServerError)
 		}
 	}
+	mux.HandleFunc("GET /categories/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		if !validSlug(r.PathValue("slug")) {
+			w.Header().Set("X-Robots-Tag", "noindex")
+			http.NotFound(w, r)
+			return
+		}
+		if catalogStore == nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		products, err := catalogStore.Products(r.Context())
+		if err != nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var matches []catalog.Product
+		for _, p := range products {
+			if p.CategorySlug == r.PathValue("slug") {
+				matches = append(matches, p)
+			}
+		}
+		if len(matches) == 0 {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := LayoutSEO(matches[0].Category, "", products, SEOMetadata{Description: "Explore " + matches[0].Category + " fragrances at Bliss Atelier Perfumes.", CanonicalURL: seo.canonicalURL("/categories/" + matches[0].CategorySlug)}, CategoryPage(matches[0].Category, matches)).Render(r.Context(), w); err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+		}
+	})
+	mux.HandleFunc("GET /products/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		if !validSlug(r.PathValue("slug")) {
+			w.Header().Set("X-Robots-Tag", "noindex")
+			http.NotFound(w, r)
+			return
+		}
+		if catalogStore == nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		products, err := catalogStore.Products(r.Context())
+		if err != nil {
+			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		for _, p := range products {
+			if p.Slug == r.PathValue("slug") {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				if err := LayoutSEO(p.Name, "", products, SEOMetadata{StructuredData: seo.productStructuredData(p), Description: p.Description, CanonicalURL: seo.canonicalURL("/products/" + p.Slug)}, ProductPage(p)).Render(r.Context(), w); err != nil {
+					http.Error(w, "render error", http.StatusInternalServerError)
+				}
+				return
+			}
+		}
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		http.NotFound(w, r)
+	})
 
 	// Serve static assets
 	staticSub, err := fs.Sub(staticFS, "static")
@@ -140,6 +242,9 @@ func Handler(catalogStore httpapi.Catalog) http.Handler {
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !seo.allowsIndexing(r.URL.Path) {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		mux.ServeHTTP(w, r)
 	})

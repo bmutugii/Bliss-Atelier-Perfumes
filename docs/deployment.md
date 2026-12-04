@@ -8,6 +8,16 @@ Development uses synthetic data and fake provider/sandbox. Staging uses isolated
 
 Required config categories: application mode/listen address, DB URL/pool limits, frontend origin, provider environment/credentials/callback, collection reference distinct from order ID, Redis/RabbitMQ/Kafka connections, telemetry endpoints and admin/session secrets. Define schema and startup validation with Go foundation. Never print full configuration or store real collection/account references in committed manifests.
 
+### SEO configuration (R24)
+
+- `GO_PUBLIC_SITE_URL`: Approved public HTTPS origin, without a path or query.
+- `GO_SEO_INDEXING_ENABLED`: Defaults to false. Keep disabled in development and staging.
+- Enable production indexing only after business content, product rights, image rights and domain approval.
+- Verify robots.txt, sitemap.xml, canonical URLs and private-route noindex headers before release.
+- Rollback: disable indexing and redeploy the frontend. No database migration is required for R24.
+- Search Console verification belongs to R32.
+
+
 ## Release procedure
 
 1. Select tested commit/digests from CI; record test evidence, migrations, rollback compatibility, owner and release window.

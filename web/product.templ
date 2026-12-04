@@ -1,0 +1,32 @@
+package web
+
+import "github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/catalog"
+
+templ ProductPage(p catalog.Product) {
+	<main class="storefront-main">
+		<section class="mx-auto max-w-6xl px-6 py-12">
+			<a href="/#collection">Back to collection</a>
+			<div class="grid gap-10 md:grid-cols-2 mt-8">
+				<div>
+					for _, img := range p.Images {
+						<img width="912" height="1368" decoding="async" src={ productImagePath(img) } alt={ p.Name } class="w-full object-contain rounded-lg"/>
+					}
+				</div>
+				<div>
+					<p>{ p.Category }</p>
+					<h1 class="text-4xl font-semibold">{ p.Name }</h1>
+					<p class="mt-4">{ p.Description }</p>
+					<h2 class="text-xl mt-6">Fragrance notes</h2>
+					<p>{ p.Notes }</p>
+					<p class="mt-4">Size: { p.Size }</p>
+					<p class="mt-4 text-2xl">KES { formatPriceKes(p.PriceKes) }</p>
+					if p.Available {
+						<p>In stock</p>
+					} else {
+						<p>Currently unavailable</p>
+					}
+				</div>
+			</div>
+		</section>
+	</main>
+}

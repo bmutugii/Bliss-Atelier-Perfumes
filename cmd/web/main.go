@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/web"
 )
 
-func handler(apiTarget string, catalogStore httpapi.Catalog) http.Handler {
+func handler(apiTarget string, catalogStore httpapi.Catalog, options ...web.SEOOptions) http.Handler {
 	if apiTarget == "" {
 		apiTarget = "http://api:5001"
 	}
@@ -68,10 +69,13 @@ func handler(apiTarget string, catalogStore httpapi.Catalog) http.Handler {
 	mux.Handle("/api/", http.StripPrefix("/api", proxy))
 
 	// Frontend pages (Templ SSR) and static assets
-	mux.Handle("/", web.Handler(catalogStore))
+	mux.Handle("/", web.Handler(catalogStore, options...))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/health/") {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		mux.ServeHTTP(w, r)
 	})
@@ -113,7 +117,7 @@ func main() {
 	defer listener.Close()
 
 	server := &http.Server{
-		Handler:           handler(apiTarget, catalogStore),
+		Handler:           handler(apiTarget, catalogStore, web.SEOOptions{PublicSiteURL: cfg.PublicSiteURL, IndexingEnabled: cfg.SEOIndexingEnabled}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
