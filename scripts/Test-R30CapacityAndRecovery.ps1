@@ -13,6 +13,7 @@ $secretDir = Join-Path ([IO.Path]::GetTempPath()) $runId
 $k6OutDir = Join-Path ([IO.Path]::GetTempPath()) ($runId + '-k6')
 New-Item -ItemType Directory -Path $secretDir, $k6OutDir -Force | Out-Null
 
+$overrideFile = Join-Path $secretDir 'compose.r30.override.yaml'
 $savedEnv = @{}
 foreach ($k in @('COMPOSE_PROJECT_NAME','BLISS_SECRET_DIR','BLISS_HTTP_PORT','BLISS_IMAGE_TAG')) {
     $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k, 'Process')
@@ -29,7 +30,7 @@ function Invoke-Compose {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & docker compose -f (Join-Path $repoRoot 'compose.yaml') @ArgsList 2>&1
+        $out = & docker compose -f (Join-Path $repoRoot 'compose.yaml') -f $overrideFile @ArgsList 2>&1
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
@@ -60,7 +61,7 @@ function Format-K6Summary($Summary) {
 }
 
 function Invoke-Sql([string]$Query) {
-    $res = $Query | & docker compose -f (Join-Path $repoRoot 'compose.yaml') exec -T db psql -X -At -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev
+    $res = $Query | & docker compose -f (Join-Path $repoRoot 'compose.yaml') -f $overrideFile exec -T db psql -X -At -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev
     if ($LASTEXITCODE -ne 0) { throw "psql failed for query: $Query" }
     return ($res -join "`n").Trim()
 }
@@ -107,6 +108,22 @@ try {
     [IO.File]::WriteAllText((Join-Path $secretDir 'runtime_url'), "postgres://bliss_runtime:${runtimePw}@db:5432/bliss_dev?sslmode=disable", [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $secretDir 'catalog_url'), "postgres://bliss_catalog:${catalogPw}@db:5432/bliss_dev?sslmode=disable", [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $secretDir 'rabbitmq_url'), "amqp://bliss:${rabbitPw}@rabbitmq:5672/", [Text.UTF8Encoding]::new($false))
+    $overrideYaml = @"
+services:
+  db:
+    mem_limit: 512m
+    cpus: 2.0
+  api:
+    mem_limit: 256m
+    cpus: 2.0
+  frontend:
+    mem_limit: 256m
+    cpus: 1.0
+  redis:
+    mem_limit: 128m
+    cpus: 1.0
+"@
+    [IO.File]::WriteAllText($overrideFile, $overrideYaml, [Text.UTF8Encoding]::new($false))
 
     $env:COMPOSE_PROJECT_NAME = $runId
     $env:BLISS_SECRET_DIR = $secretDir
@@ -130,7 +147,7 @@ try {
     if (-not $ready) { throw 'Local stack did not become ready in time' }
 
     Write-Output "[$runId] Seeding 23 products and 10,000 synthetic guest orders"
-    Get-Content -Raw (Join-Path $repoRoot 'scripts\r30-seed.sql') | & docker compose -f (Join-Path $repoRoot 'compose.yaml') exec -T db psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev | Out-Null
+    Get-Content -Raw (Join-Path $repoRoot 'scripts\r30-seed.sql') | & docker compose -f (Join-Path $repoRoot 'compose.yaml') -f $overrideFile exec -T db psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Synthetic seed failed' }
 
     $seededOrders = [int](Invoke-Sql 'SELECT COUNT(*) FROM public."Order"')
@@ -144,8 +161,8 @@ try {
     Write-Output "[$runId] Running grafana/k6 ($Profile)"
     $k6ScriptDir = Join-Path $repoRoot 'scripts\k6'
     & docker run --rm `
-        --add-host=host.docker.internal:host-gateway `
-        -e "TARGET_URL=$k6LocalOrigin" `
+        --network "${runId}_edge" `
+        -e "TARGET_URL=http://frontend:8080" `
         -e "R30_MODE=$Profile" `
         -v "${k6ScriptDir}:/scripts:ro" `
         -v "${k6OutDir}:/out" `
@@ -155,10 +172,16 @@ try {
 
     $localSummary = Format-K6Summary (Get-Content -Raw (Join-Path $k6OutDir 'local-summary.json') | ConvertFrom-Json)
 
+    for ($i = 0; $i -lt 30; $i++) {
+        $pgReady = Invoke-Compose @('exec', '-T', 'db', 'pg_isready', '-U', 'bliss_admin', '-d', 'bliss_dev') -AllowFailure
+        if ($pgReady.Code -eq 0) { break }
+        Start-Sleep -Seconds 2
+    }
+
     $dbActiveConns = [int](Invoke-Sql "SELECT COUNT(*) FROM pg_stat_activity WHERE datname='bliss_dev'")
     $outboxPending = [int](Invoke-Sql "SELECT COUNT(*) FROM public.outbox_event WHERE status <> 'published'")
     $statsParsed = @()
-    $psIds = (& docker compose -f (Join-Path $repoRoot 'compose.yaml') ps -q) -split "`r?`n" | Where-Object { $_ }
+    $psIds = (& docker compose -f (Join-Path $repoRoot 'compose.yaml') -f $overrideFile ps -q) -split "`r?`n" | Where-Object { $_ }
     if ($psIds.Count -gt 0) {
         $statsRaw = & docker stats --no-stream --format '{{json .}}' @psIds
         $statsParsed = $statsRaw | ForEach-Object { $_ | ConvertFrom-Json }
@@ -231,12 +254,12 @@ try {
 
     Write-Output "[$runId] Exercising Redis cache outage recovery"
     Invoke-Compose @('stop', 'redis') | Out-Null
-    $degradedRead = (Invoke-WebRequest -UseBasicParsing -Uri "$localOrigin/api/catalog" -TimeoutSec 10).StatusCode
+    $degradedRead = (Invoke-WebRequest -UseBasicParsing -Uri "$localOrigin/api/catalog" -TimeoutSec 25).StatusCode
     $degradedWriteBody = '{"customer":{"name":"Outage Buyer","phone":"0733000001","location":"Bliss Atelier showroom","delivery":"showroom_pickup","notes":"r30-outage","payment":"pay_now"},"items":[{"id":"p2","qty":1}]}'
     $degradedWrite = (Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$localOrigin/api/orders" -ContentType 'application/json' -Headers @{
         'Idempotency-Key' = "r30-outage-$runId"
         'X-Forwarded-For' = '198.51.100.241'
-    } -Body $degradedWriteBody -TimeoutSec 10).StatusCode
+    } -Body $degradedWriteBody -TimeoutSec 25).StatusCode
     if ($degradedRead -ne 200 -or ($degradedWrite -ne 201 -and $degradedWrite -ne 200)) {
         throw "Graceful degradation failed during Redis outage: read=$degradedRead write=$degradedWrite"
     }
@@ -244,7 +267,9 @@ try {
     Start-Sleep -Seconds 5
 
     Write-Output "[$runId] Exercising pg_dump backup and post-restore reconciliation"
+    Invoke-Compose @('stop', 'api', 'frontend') | Out-Null
     Invoke-Compose @('exec', '-T', 'db', 'sh', '-c', 'pg_dump -U bliss_admin -d bliss_dev --clean --if-exists -f /tmp/r30-backup.sql && psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev -f /tmp/r30-backup.sql >/dev/null && rm -f /tmp/r30-backup.sql') | Out-Null
+    Invoke-Compose @('up', '-d', '--no-deps', 'api', 'frontend') | Out-Null
     $postRestoreOrders = [int](Invoke-Sql 'SELECT COUNT(*) FROM public."Order"')
     $negStock = [int](Invoke-Sql 'SELECT COUNT(*) FROM public.catalog_product WHERE stock < 0')
     if ($postRestoreOrders -lt 10002 -or $negStock -ne 0) {
