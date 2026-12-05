@@ -14,15 +14,17 @@ import (
 )
 
 type Config struct {
-	Address         string
-	DatabaseURL     string
-	IOTimeout       time.Duration
-	ShutdownTimeout time.Duration
-	MaxConnections  int32
-	RequireSchema   bool
-	AllowedOrigins  []string
-	TrustedProxies  string
-	ManagerSecret   string
+	Address            string
+	DatabaseURL        string
+	IOTimeout          time.Duration
+	ShutdownTimeout    time.Duration
+	MaxConnections     int32
+	RequireSchema      bool
+	AllowedOrigins     []string
+	TrustedProxies     string
+	ManagerSecret      string
+	PublicSiteURL      string
+	SEOIndexingEnabled bool
 
 	// NCBA Bank & M-Pesa provider configuration
 	NCBABaseURL         string
@@ -65,6 +67,22 @@ type Config struct {
 // Load uses separate GO_ settings so the legacy backend remains independent.
 func Load(get func(string) string) (Config, error) {
 	c := Config{Address: "127.0.0.1:5001", WorkerMetricsAddr: "127.0.0.1:5002", IOTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second, MaxConnections: 4}
+	c.PublicSiteURL = strings.TrimRight(strings.TrimSpace(get("GO_PUBLIC_SITE_URL")), "/")
+	if c.PublicSiteURL != "" {
+		u, err := url.Parse(c.PublicSiteURL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return Config{}, errors.New("GO_PUBLIC_SITE_URL must be an HTTPS origin")
+		}
+	}
+	if v := get("GO_SEO_INDEXING_ENABLED"); v != "" {
+		if v != "true" && v != "false" {
+			return Config{}, errors.New("GO_SEO_INDEXING_ENABLED must be true or false")
+		}
+		c.SEOIndexingEnabled = v == "true"
+	}
+	if c.SEOIndexingEnabled && c.PublicSiteURL == "" {
+		return Config{}, errors.New("SEO indexing requires GO_PUBLIC_SITE_URL")
+	}
 	if v := get("GO_HTTP_ADDR"); v != "" {
 		c.Address = v
 	}

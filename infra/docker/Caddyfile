@@ -12,10 +12,12 @@
 	}
 
 	handle /health/* {
+                header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy api:5001
 	}
 
 	handle_path /api/* {
+                header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy api:5001
 	}
 

@@ -3,6 +3,10 @@ package web
 import "github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/catalog"
 
 templ Layout(title string, pageScript string, products []catalog.Product, children ...templ.Component) {
+	@LayoutSEO(title, pageScript, products, SEOMetadata{}, children...)
+}
+
+templ LayoutSEO(title string, pageScript string, products []catalog.Product, metadata SEOMetadata, children ...templ.Component) {
     <!doctype html>
     <html lang="en">
         <head>
@@ -14,6 +18,15 @@ templ Layout(title string, pageScript string, products []catalog.Product, childr
         <link rel="apple-touch-icon" href="/static/icons/icon-192.png"/>
         <meta name="apple-mobile-web-app-capable" content="yes"/>
             <title>{title} — Bliss Atelier Perfumes</title>
+			if metadata.Description != "" {
+				<meta name="description" content={ metadata.Description }/>
+			}
+			if metadata.CanonicalURL != "" {
+				<link rel="canonical" href={ templ.URL(metadata.CanonicalURL) }/>
+			}
+			if metadata.StructuredData != "" {
+                @templ.Raw(`<script type="application/ld+json">` + metadata.StructuredData + `</script>`)
+			}
             <link rel="preconnect" href="https://fonts.googleapis.com" />
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
             <link

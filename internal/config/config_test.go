@@ -236,3 +236,43 @@ func TestMockGoogleClientIDRequiresLocalDev(t *testing.T) {
 		t.Fatalf("unexpected config: LocalDev=%v GoogleClientID=%q", cfg.LocalDev, cfg.GoogleClientID)
 	}
 }
+
+func TestSEOConfiguration(t *testing.T) {
+	tests := []struct {
+		name      string
+		site      string
+		indexing  string
+		wantError bool
+	}{
+		{"defaults", "", "", false},
+		{"valid production", "https://example.com", "true", false},
+		{"disabled indexing", "https://example.com", "false", false},
+		{"missing domain", "", "true", true},
+		{"insecure URL", "http://example.com", "true", true},
+		{"invalid URL", "invalid", "true", true},
+		{"URL with path", "https://example.com/shop", "true", true},
+		{"URL with credentials", "https://user:pass@example.com", "true", true},
+		{"URL with query", "https://example.com?q=1", "true", true},
+		{"invalid toggle", "https://example.com", "yes", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			values := map[string]string{
+				"GO_PUBLIC_SITE_URL":      tt.site,
+				"GO_SEO_INDEXING_ENABLED": tt.indexing,
+			}
+			cfg, err := Load(func(k string) string {
+				return values[k]
+			})
+			if (err != nil) != tt.wantError {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if err == nil {
+				if cfg.PublicSiteURL != tt.site || cfg.SEOIndexingEnabled != (tt.indexing == "true") {
+					t.Fatal("unexpected SEO configuration")
+				}
+			}
+		})
+	}
+}

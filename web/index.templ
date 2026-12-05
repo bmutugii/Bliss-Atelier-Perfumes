@@ -94,10 +94,8 @@ templ ProductCard(p catalog.Product) {
 		<div class="collection-card-content flex flex-col flex-1">
 			<div class="flex items-start justify-between gap-3">
 				<div>
-					<div class="collection-card-category">
-						{ gender } &bull; { p.Category }
-					</div>
-					<h3 class="collection-card-name">{ p.Name }</h3>
+					<div class="collection-card-category">{ gender } &bull; <a href={ templ.URL("/categories/" + p.CategorySlug) }>{ p.Category }</a></div>
+			<h3 class="collection-card-name"><a href={ templ.URL("/products/" + p.Slug) }>{ p.Name }</a></h3>
 					<p class="collection-card-notes">{ p.Size } &bull; { p.Notes }</p>
 					<p class="stock-badge">
 						if !p.Available {
