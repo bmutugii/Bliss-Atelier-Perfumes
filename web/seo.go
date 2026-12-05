@@ -114,7 +114,11 @@ func (o SEOOptions) sitemap(products []catalog.Product) ([]byte, error) {
 		}
 	}
 
-	return xml.MarshalIndent(doc, "", "  ")
+	out, err := xml.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(xml.Header), out...), nil
 }
 
 func (o SEOOptions) allowsIndexing(path string) bool {
