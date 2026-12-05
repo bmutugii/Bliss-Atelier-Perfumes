@@ -79,6 +79,10 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 			http.Error(w, "render error", http.StatusInternalServerError)
 		}
 	}
+	noindexError := func(w http.ResponseWriter, msg string, code int) {
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		http.Error(w, msg, code)
+	}
 	mux.HandleFunc("GET /categories/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		if !validSlug(r.PathValue("slug")) {
 			w.Header().Set("X-Robots-Tag", "noindex")
@@ -86,12 +90,12 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 			return
 		}
 		if catalogStore == nil {
-			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			noindexError(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		products, err := catalogStore.Products(r.Context())
 		if err != nil {
-			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			noindexError(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		var matches []catalog.Product
@@ -108,7 +112,7 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		if err := LayoutSEO(matches[0].Category, "", products, SEOMetadata{Description: "Explore " + matches[0].Category + " fragrances at Bliss Atelier Perfumes.", CanonicalURL: seo.canonicalURL("/categories/" + matches[0].CategorySlug)}, CategoryPage(matches[0].Category, matches)).Render(r.Context(), w); err != nil {
-			http.Error(w, "render error", http.StatusInternalServerError)
+			noindexError(w, "render error", http.StatusInternalServerError)
 		}
 	})
 	mux.HandleFunc("GET /products/{slug}", func(w http.ResponseWriter, r *http.Request) {
@@ -118,12 +122,12 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 			return
 		}
 		if catalogStore == nil {
-			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			noindexError(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		products, err := catalogStore.Products(r.Context())
 		if err != nil {
-			http.Error(w, "Catalog unavailable", http.StatusServiceUnavailable)
+			noindexError(w, "Catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		for _, p := range products {
@@ -131,7 +135,7 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("Cache-Control", "no-store")
 				if err := LayoutSEO(p.Name, "", products, SEOMetadata{StructuredData: seo.productStructuredData(p), Description: p.Description, CanonicalURL: seo.canonicalURL("/products/" + p.Slug)}, ProductPage(p)).Render(r.Context(), w); err != nil {
-					http.Error(w, "render error", http.StatusInternalServerError)
+					noindexError(w, "render error", http.StatusInternalServerError)
 				}
 				return
 			}
