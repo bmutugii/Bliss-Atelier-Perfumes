@@ -32,7 +32,7 @@ async function attachMockApi(context, mode) {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== origin) {
-      return route.abort();
+      return route.fulfill({ status: 200, contentType: "text/css", body: "" });
     }
     if (url.pathname === "/api/health/live" && req.method() === "GET") {
       return route.fulfill({
