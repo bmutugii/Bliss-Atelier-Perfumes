@@ -26,24 +26,33 @@ const product = {
 
 async function attachMockApi(context, mode) {
   const origin = new URL(base).origin;
+  let retryCalled = false;
+  let statusPollsAfterRetry = 0;
   await context.route("**/*", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== origin) {
       return route.abort();
     }
-    if (url.pathname === "/api/health/live" && req.method === "GET") {
+    if (url.pathname === "/api/health/live" && req.method() === "GET") {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({ status: "alive" }),
       });
     }
-    if (url.pathname === "/api/auth/me" && req.method === "GET") {
+    if (url.pathname === "/api/auth/me" && req.method() === "GET") {
       return route.fulfill({
         status: 401,
         contentType: "application/json",
         body: JSON.stringify({ error: "unauthenticated" }),
+      });
+    }
+    if (url.pathname === "/api/events/funnel" && req.method() === "POST") {
+      return route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "accepted" }),
       });
     }
     if (url.pathname === "/api/catalog" && req.method() === "GET") {
@@ -53,6 +62,25 @@ async function attachMockApi(context, mode) {
         body: JSON.stringify({ products: [product] }),
       });
     }
+    const hold = new Date(Date.now() + 900000).toISOString();
+    const attempt = {
+      id: "att-1",
+      attemptNumber: 1,
+      status: mode === "paid" ? "succeeded" : mode === "failed" ? "failed" : "accepted",
+      errorMessage: mode === "failed" ? "User cancelled transaction" : undefined,
+      amountKes: 2500,
+      phone: "254712345678",
+      createdAt: new Date().toISOString(),
+    };
+    const order = {
+      id: "ord_r29_1",
+      payment_status: "PENDING",
+      delivery_option: "pickup",
+      total_kes: 2500,
+      hold_expires_at: hold,
+      items: [{ product_name: "Arabian Wood", quantity: 1, subtotal_kes: 2500 }],
+      payable_breakdown: { payable_merchant_kes: 2500 },
+    };
     if (url.pathname === "/api/orders" && req.method() === "POST") {
       if (mode === "paid" || mode === "pending" || mode === "failed") {
         return route.fulfill({
@@ -60,55 +88,65 @@ async function attachMockApi(context, mode) {
           contentType: "application/json",
           body: JSON.stringify({
             order: {
-              id: "ord_r29_1",
-              paymentStatus: mode === "paid" ? "PAID" : mode === "failed" ? "FAILED" : "PENDING",
-              totalKes: 2500,
-              deliveryOption: "delivery",
-              paymentMethod: "pay_now",
-              items: [{ id: "p1", name: "Arabian Wood", qty: 1, unitPriceKes: 2500 }],
+              ...order,
+              deliveryOption: "pickup",
+              reservation: { expiresAt: hold },
             },
             guest_token: "tok_r29",
+            quote_required: false,
           }),
         });
       }
     }
+    if (url.pathname === "/api/orders/ord_r29_1/retry-payment" && req.method() === "POST") {
+      retryCalled = true;
+      statusPollsAfterRetry = 0;
+      return route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({
+          attempt: { ...attempt, status: "accepted", errorMessage: undefined },
+        }),
+      });
+    }
     if (url.pathname === "/api/orders/ord_r29_1/payment-status" && req.method() === "GET") {
+      if (retryCalled) {
+        statusPollsAfterRetry += 1;
+      }
+      const settled = retryCalled && statusPollsAfterRetry >= 2;
+      const currentStatus = settled
+        ? (mode === "paid" ? "PAID" : mode === "failed" ? "FAILED" : "PENDING")
+        : "PENDING";
+      const currentAttempt = !retryCalled
+        ? null
+        : settled
+          ? attempt
+          : { ...attempt, status: "accepted", errorMessage: undefined };
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           orderId: "ord_r29_1",
-          paymentStatus: mode === "paid" ? "PAID" : mode === "failed" ? "FAILED" : "PENDING",
+          paymentStatus: currentStatus,
+          latestAttempt: currentAttempt,
+          receiptNumber: settled && mode === "paid" ? "QWE123RTY" : "",
+          expiresAt: hold,
+          isExpired: false,
         }),
       });
     }
-    if (url.pathname === "/api/orders/ord_r29_1/delivery-quote" && req.method() === "POST") {
-      return route.fulfill({
-        status: 201,
-        contentType: "application/json",
-        body: JSON.stringify({ quote: { id: "q_r29", feeKes: 350, status: "proposed" } }),
-      });
-    }
-    if (url.pathname === "/api/orders/ord_r29_1/delivery-quote/accept" && req.method() === "POST") {
+    if (url.pathname === "/api/orders/ord_r29_1/attempts" && req.method() === "GET") {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ quote: { id: "q_r29", feeKes: 350, status: "accepted" } }),
+        body: JSON.stringify({ attempts: [attempt] }),
       });
     }
-    if (url.pathname === "/api/operations/exchanges" && req.method() === "POST") {
-      const role = req.headers()["x-test-role"] || "";
-      if (role !== "employee" && role !== "owner") {
-        return route.fulfill({
-          status: 403,
-          contentType: "application/json",
-          body: JSON.stringify({ error: "Staff access required" }),
-        });
-      }
+    if (url.pathname === "/api/orders/ord_r29_1" && req.method() === "GET") {
       return route.fulfill({
-        status: 201,
+        status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ exchange: { id: "ex_r29", status: "pending_inspection" } }),
+        body: JSON.stringify({ order }),
       });
     }
     return route.continue();
@@ -194,42 +232,42 @@ async function run() {
   try {
     for (const mode of ["paid", "failed", "pending"]) {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+      await ctx.addInitScript(() => {
+        if (!localStorage.getItem("cart")) {
+          localStorage.setItem("cart", JSON.stringify({ p1: 1 }));
+        }
+      });
       await attachMockApi(ctx, mode);
       const p = await ctx.newPage();
-      await p.goto(base + "/", { waitUntil: "domcontentloaded" });
-      const res = await p.evaluate(async () => {
-        const orderResp = await fetch("/api/orders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": "r29-idem" },
-          body: JSON.stringify({
-            customer: { name: "R29", phone: "0700000001", location: "Nairobi", delivery: "delivery", payment: "pay_now" },
-            items: [{ id: "p1", qty: 1 }],
-          }),
-        });
-        const orderBody = await orderResp.json();
-        const statusResp = await fetch(`/api/orders/${orderBody.order.id}/payment-status`, {
-          headers: { "X-Guest-Token": orderBody.guest_token },
-        });
-        return { createStatus: orderResp.status, pollStatus: statusResp.status, paymentStatus: (await statusResp.json()).paymentStatus };
-      });
-      assert.equal(res.createStatus, 201);
-      assert.equal(res.pollStatus, 200);
-      results.journeys[mode] = res.paymentStatus;
+      await p.goto(base + "/checkout", { waitUntil: "domcontentloaded" });
+      await p.locator("#checkoutTotal").filter({ hasText: "2500" }).waitFor();
+      await p.fill("#customerName", "Test Shopper");
+      await p.fill("#customerPhone", "0712345678");
+      await p.check("input[name=delivery][value=pickup]");
+      await p.click("#placeOrder");
+      await p.waitForURL("**/order/ord_r29_1");
+      await p.waitForSelector("#payOrder:visible");
+      await p.click("#payOrder");
+      await p.waitForFunction(() =>
+        document.getElementById("paymentTitle").textContent.includes("Check your phone")
+      );
+      await p.click("#refreshOrder");
+      if (mode === "paid") {
+        await p.waitForFunction(() =>
+          document.getElementById("paymentTitle").textContent === "Payment confirmed"
+        );
+        assert.match(await p.textContent("#paymentReceipt"), /QWE123RTY/);
+      } else if (mode === "failed") {
+        await p.waitForSelector("#payOrder:visible");
+        assert.match(await p.textContent("#paymentMessage"), /User cancelled/);
+      } else {
+        await p.waitForFunction(() =>
+          document.getElementById("paymentTitle").textContent.includes("Check your phone")
+        );
+      }
+      results.journeys[mode] = mode.toUpperCase();
       await ctx.close();
     }
-    const ctxSec = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
-    await attachMockApi(ctxSec, "paid");
-    const sp = await ctxSec.newPage();
-    await sp.goto(base + "/", { waitUntil: "domcontentloaded" });
-    const rbac = await sp.evaluate(async () => {
-      const customerEx = await fetch("/api/operations/exchanges", { method: "POST", body: "{}" });
-      const staffEx = await fetch("/api/operations/exchanges", { method: "POST", headers: { "x-test-role": "employee" }, body: "{}" });
-      return { customerStatus: customerEx.status, staffStatus: staffEx.status };
-    });
-    assert.equal(rbac.customerStatus, 403);
-    assert.equal(rbac.staffStatus, 201);
-    results.journeys.exchangeRbac = rbac;
-    await ctxSec.close();
   } finally {
     await browser.close();
   }
