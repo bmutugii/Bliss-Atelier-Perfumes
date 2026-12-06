@@ -17,10 +17,10 @@ templ IndexPage(products []catalog.Product) {
 	<main class="storefront-main">
 		<section class="editorial-hero" aria-labelledby="homeTitle">
 			<div class="editorial-hero-copy">
-				<p class="editorial-eyebrow">Bliss Atelier · As you wish</p>
-				<h1 id="homeTitle">Find the scent that feels like you.</h1>
-				<p class="editorial-intro">A considered collection for every mood and moment.</p>
-				<a class="editorial-cta" href="#collection">Explore fragrances <span aria-hidden="true">→</span></a>
+				<p class="editorial-eyebrow">Bliss Atelier · Mombasa</p>
+				<h1 id="homeTitle">Bliss Atelier</h1>
+				<p class="editorial-intro">Long-lasting, oil-based perfumes crafted for every mood.</p>
+				<a class="editorial-cta" href="#collection">Shop Our Scents <span aria-hidden="true">→</span></a>
 			</div>
 			<div class="editorial-hero-image">
 				if heroImage != "" {
@@ -28,6 +28,37 @@ templ IndexPage(products []catalog.Product) {
 				} else {
 					<div class="editorial-hero-placeholder" aria-hidden="true">BP</div>
 				}
+			</div>
+		</section>
+		<section class="atelier-trust-bar" aria-label="Atelier guarantees">
+			<div class="atelier-trust-grid">
+				<div class="atelier-trust-item">
+					<span class="atelier-trust-icon" aria-hidden="true">
+						<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2.5C8.5 7.2 6 10.7 6 14a6 6 0 0 0 12 0c0-3.3-2.5-6.8-6-11.5Z"></path></svg>
+					</span>
+					<div>
+						<strong>Oil-Based Formulas</strong>
+						<span>Long-lasting and concentrated.</span>
+					</div>
+				</div>
+				<div class="atelier-trust-item">
+					<span class="atelier-trust-icon" aria-hidden="true">
+						<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h11v9H3zM14 9h4l3 3v3h-7V9Z"></path><circle cx="7.5" cy="17.5" r="1.5"></circle><circle cx="17.5" cy="17.5" r="1.5"></circle></svg>
+					</span>
+					<div>
+						<strong>Countrywide Delivery</strong>
+						<span>To your doorstep, anywhere in Kenya.</span>
+					</div>
+				</div>
+				<div class="atelier-trust-item">
+					<span class="atelier-trust-icon" aria-hidden="true">
+						<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.3 7.5-9.9V6.2L12 3Z"></path><path d="m9 12 2 2 4-4"></path></svg>
+					</span>
+					<div>
+						<strong>Authentic &amp; Trusted</strong>
+						<span>Original, high-quality fragrances.</span>
+					</div>
+				</div>
 			</div>
 		</section>
 		<section id="collection" class="collection-section" aria-labelledby="collectionTitle">
