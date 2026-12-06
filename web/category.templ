@@ -5,20 +5,23 @@ import "github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/catalog"
 templ CategoryPage(name string, products []catalog.Product) {
 	<main class="storefront-main">
 		<section class="mx-auto max-w-6xl px-6 py-12">
-			<a href="/#collection">Back to collection</a>
-			<h1 class="text-4xl font-semibold mt-6">{ name }</h1>
+			<a href="/#collection" class="inline-flex items-center gap-2 text-sm font-semibold text-[#8c4e14] hover:text-[#744010]">← Back to collection</a>
+			<p class="collection-eyebrow mt-6">Curated fragrance family</p>
+			<h1 class="text-4xl font-serif font-semibold text-[#2a180e]">{ name }</h1>
 			<div class="grid gap-6 mt-8 sm:grid-cols-2 lg:grid-cols-3">
 				for _, p := range products {
-					<article class="collection-card">
+					<article class="collection-card flex flex-col">
 						if len(p.Images) > 0 {
-							<img width="912" height="1368" decoding="async" src={ productImagePath(p.Images[0]) } alt={ p.Name } loading="lazy" class="w-full object-contain"/>
+							<a href={ templ.URL("/products/" + p.Slug) } class="product-card-img block">
+								<img width="912" height="1368" decoding="async" src={ productImagePath(p.Images[0]) } alt={ p.Name } loading="lazy" class="w-full object-contain"/>
+							</a>
 						}
-						<div class="collection-card-content">
-							<h2>
+						<div class="collection-card-content flex flex-col flex-1">
+							<h2 class="collection-card-name">
 								<a href={ templ.URL("/products/" + p.Slug) }>{ p.Name }</a>
 							</h2>
-							<p>{ p.Notes }</p>
-							<p>KES { formatPriceKes(p.PriceKes) }</p>
+							<p class="collection-card-notes">{ p.Notes }</p>
+							<p class="collection-card-price mt-4">KES { formatPriceKes(p.PriceKes) }</p>
 						</div>
 					</article>
 				}
