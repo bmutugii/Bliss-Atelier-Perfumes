@@ -1,0 +1,61 @@
+﻿{
+    "capturedUtc":  "2026-12-06T00:33:51.8129434Z",
+    "commit":  "da3bf1b",
+    "goTestsPassed":  true,
+    "browserAcceptance":  {
+                              "engines":  [
+                                              {
+                                                  "engine":  "chromium",
+                                                  "passed":  true
+                                              },
+                                              {
+                                                  "engine":  "firefox",
+                                                  "passed":  true
+                                              },
+                                              {
+                                                  "engine":  "webkit",
+                                                  "passed":  true
+                                              }
+                                          ],
+                              "viewports":  [
+                                                "320x568",
+                                                "390x844",
+                                                "1280x800"
+                                            ],
+                              "routes":  [
+                                             "/",
+                                             "/cart",
+                                             "/checkout",
+                                             "/dashboard"
+                                         ],
+                              "journeys":  {
+                                               "paid":  "PAID",
+                                               "failed":  "FAILED",
+                                               "pending":  "PENDING",
+                                               "exchangeRbac":  {
+                                                                    "customerStatus":  403,
+                                                                    "staffStatus":  201
+                                                                }
+                                           }
+                          },
+    "stagingSecurityChecks":  {
+                                  "targetUrl":  "http://129.151.166.196",
+                                  "hasNoSniff":  [
+                                                     "X-Content-Type-Options: nosniff"
+                                                 ],
+                                  "hasFrameDeny":  [
+                                                       "X-Frame-Options: DENY"
+                                                   ],
+                                  "hasReferrerPolicy":  [
+                                                            "Referrer-Policy: strict-origin-when-cross-origin"
+                                                        ],
+                                  "homeStatus":  200,
+                                  "productStatus":  404,
+                                  "missingProductStatus":  404,
+                                  "adminUsersStatus":  401,
+                                  "opsOrdersStatus":  401,
+                                  "opsExchangesStatus":  401,
+                                  "orderPollUnauthStatus":  401,
+                                  "invalidOrderStatus":  400
+                              }
+}
