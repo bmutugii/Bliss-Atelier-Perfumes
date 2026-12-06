@@ -91,11 +91,19 @@ try {
         if ($orderPollUnauthStatus -ne 401) { throw "Expected 401 on unauthenticated order poll, got $orderPollUnauthStatus" }
         if ($invalidOrderStatus -ne 400) { throw "Expected 400 on invalid JSON order, got $invalidOrderStatus" }
 
+        $hasNoSniff = [bool]($healthHeaders -match '(?i)X-Content-Type-Options:\s*nosniff')
+        $hasFrameDeny = [bool]($healthHeaders -match '(?i)X-Frame-Options:\s*DENY')
+        $hasReferrerPolicy = [bool]($healthHeaders -match '(?i)Referrer-Policy:\s*strict-origin-when-cross-origin')
+
+        if (-not $hasNoSniff) { throw 'Missing X-Content-Type-Options: nosniff header on staging' }
+        if (-not $hasFrameDeny) { throw 'Missing X-Frame-Options: DENY header on staging' }
+        if (-not $hasReferrerPolicy) { throw 'Missing Referrer-Policy: strict-origin-when-cross-origin header on staging' }
+
         $stagingChecks = [ordered]@{
             targetUrl = $base
-            hasNoSniff = ($healthHeaders -match '(?i)X-Content-Type-Options:\s*nosniff')
-            hasFrameDeny = ($healthHeaders -match '(?i)X-Frame-Options:\s*DENY')
-            hasReferrerPolicy = ($healthHeaders -match '(?i)Referrer-Policy:')
+            hasNoSniff = $hasNoSniff
+            hasFrameDeny = $hasFrameDeny
+            hasReferrerPolicy = $hasReferrerPolicy
             homeStatus = $homeStatus
             productStatus = $productStatus
             missingProductStatus = $missingProductStatus
