@@ -1,6 +1,6 @@
 ﻿{
-    "capturedUtc":  "2026-12-06T01:18:25.9870237Z",
-    "commit":  "0c8fffd",
+    "capturedUtc":  "2026-12-06T06:49:24.0220733Z",
+    "commit":  "62ef227",
     "goTestsPassed":  true,
     "browserAcceptance":  {
                               "engines":  [
@@ -31,7 +31,8 @@
                               "journeys":  {
                                                "paid":  "PAID",
                                                "failed":  "FAILED",
-                                               "pending":  "PENDING"
+                                               "pending":  "PENDING",
+                                               "quote":  "ACCEPTED"
                                            }
                           },
     "stagingSecurityChecks":  {
