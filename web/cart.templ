@@ -5,23 +5,23 @@ templ CartPage() {
         <div class="atelier-panel p-6 sm:p-8">
             <div class="flex items-center justify-between mb-6">
                 <div>
-                    <p class="admin-eyebrow text-[#d8c4a1] text-xs font-semibold">Your selection</p>
-                    <h1 class="text-2xl sm:text-3xl font-serif text-[#f7f3eb] mt-1">
+                    <p class="admin-eyebrow text-[#8c4e14] text-xs font-semibold">Your selection</p>
+                    <h1 class="text-2xl sm:text-3xl font-serif text-[#2a180e] mt-1">
                         Your Cart
                     </h1>
                 </div>
-                <span class="text-sm text-[#c8bba7]">
+                <span class="text-sm text-[#736050]">
                     <span data-cart-count>0</span> item(s)
                 </span>
             </div>
             <div id="cartItems" class="space-y-3"></div>
             <div
                 id="cartFooter"
-                class="mt-6 border-t border-[#4a3e30] pt-5 space-y-4"
+                class="mt-6 border-t border-[#e6dacb] pt-5 space-y-4"
             >
                 <div class="flex items-center justify-between text-base">
-                    <span class="text-[#c9bfb1] font-medium">Subtotal</span>
-                    <span class="text-[#e6cfa9] font-bold text-xl">
+                    <span class="text-[#5e4b3c] font-medium">Subtotal</span>
+                    <span class="text-[#8c4e14] font-bold text-xl">
                         KES <span id="cartTotal">0</span>
                     </span>
                 </div>
@@ -34,12 +34,12 @@ templ CartPage() {
                 </button>
                 <button
                     id="clearCartBtn"
-                    class="w-full py-2.5 rounded-[10px] border border-[#72634e] bg-[#241f19] text-sm text-[#faf7f2] hover:bg-[#514534] disabled:opacity-40 disabled:cursor-not-allowed"
+                    class="w-full py-2.5 rounded-[10px] border border-[#c8b59e] bg-[#ffffff] text-sm text-[#2a180e] hover:bg-[#f4ece1] disabled:opacity-40 disabled:cursor-not-allowed"
                     disabled
                 >
                     Clear Cart
                 </button>
-                <p class="text-xs text-[#c8bba7] text-center">
+                <p class="text-xs text-[#736050] text-center">
                     Payment is verified before dispatch via M-Pesa.
                 </p>
             </div>
