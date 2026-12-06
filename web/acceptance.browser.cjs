@@ -205,9 +205,24 @@ async function run() {
       await context.addInitScript(() => localStorage.setItem("cart", JSON.stringify({ p1: 1 })));
       const page = await context.newPage();
       const pageErrors = [];
+      const consoleErrors = [];
+      const serverErrors = [];
       page.on("pageerror", (e) => {
         if (!String(e.message || "").includes("due to access control checks")) {
           pageErrors.push(e.message);
+        }
+      });
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          const text = msg.text();
+          if (!text.includes("401") && !text.includes("due to access control checks")) {
+            consoleErrors.push(text);
+          }
+        }
+      });
+      page.on("response", (res) => {
+        if (res.status() >= 500) {
+          serverErrors.push(`${res.status()} ${res.url()}`);
         }
       });
       for (const vp of viewports) {
@@ -220,6 +235,8 @@ async function run() {
       const activeTag = await page.evaluate(() => document.activeElement && document.activeElement.tagName);
       assert(activeTag && activeTag !== "BODY", "Keyboard Tab did not move focus from BODY");
       assert.deepEqual(pageErrors, [], `${engineName} page errors: ${pageErrors}`);
+      assert.deepEqual(consoleErrors, [], `${engineName} console errors: ${consoleErrors}`);
+      assert.deepEqual(serverErrors, [], `${engineName} 5xx responses: ${serverErrors}`);
       await context.close();
       results.engines.push({ engine: engineName, passed: true });
       console.log(`PASS r29 a11y/layout matrix: ${engineName}`);
