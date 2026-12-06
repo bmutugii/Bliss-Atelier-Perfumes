@@ -1,8 +1,8 @@
 # R29 Browser, Accessibility, and Security Acceptance Evidence
 
 **Issue:** `#35` (`[R29] Complete browser, accessibility and security acceptance`)  
-**Captured (UTC):** `2026-12-06T01:04:26.9026003Z`  
-**Base Commit:** `ba53362` (`feat/r29-acceptance`)  
+**Captured (UTC):** `2026-12-06T01:18:25.9870237Z`  
+**Base Commit:** `0c8fffd` (`feat/r29-acceptance`)  
 **Machine-Readable Evidence:** [docs/evidence/r29-browser-a11y-security.json](r29-browser-a11y-security.json)  
 **Acceptance Runner:** [scripts/Test-BrowserAndSecurityAcceptance.ps1](../../scripts/Test-BrowserAndSecurityAcceptance.ps1)  
 **Playwright Acceptance Suite:** [web/acceptance.browser.cjs](../../web/acceptance.browser.cjs)
@@ -14,10 +14,10 @@
 ### 1.1 Go Security, Auth, Web, and HTTP API Tests
 Executed via `scripts/Test-BrowserAndSecurityAcceptance.ps1`:
 
-- `internal/httpapi` — `ok` (`1.437s`)
-- `internal/auth` — `ok` (`0.084s`)
-- `web` — `ok` (`0.521s`)
-- `cmd/web` — `ok` (`0.240s`)
+- `internal/httpapi` — `ok` (`1.491s`)
+- `internal/auth` — `ok` (`0.094s`)
+- `web` — `ok` (`0.364s`)
+- `cmd/web` — `ok` (`0.225s`)
 
 ### 1.2 Browser Matrix, Accessibility & Customer/Ops Journeys
 Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSecurityAcceptance.ps1`):
