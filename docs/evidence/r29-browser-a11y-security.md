@@ -1,8 +1,8 @@
 # R29 Browser, Accessibility, and Security Acceptance Evidence
 
 **Issue:** `#35` (`[R29] Complete browser, accessibility and security acceptance`)  
-**Captured (UTC):** `2026-12-06T01:18:25.9870237Z`  
-**Base Commit:** `0c8fffd` (`feat/r29-acceptance`)  
+**Captured (UTC):** `2026-12-06T06:49:24.0220733Z`  
+**Base Commit:** `62ef227` (`feat/r29-acceptance`)  
 **Machine-Readable Evidence:** [docs/evidence/r29-browser-a11y-security.json](r29-browser-a11y-security.json)  
 **Acceptance Runner:** [scripts/Test-BrowserAndSecurityAcceptance.ps1](../../scripts/Test-BrowserAndSecurityAcceptance.ps1)  
 **Playwright Acceptance Suite:** [web/acceptance.browser.cjs](../../web/acceptance.browser.cjs)
@@ -14,10 +14,10 @@
 ### 1.1 Go Security, Auth, Web, and HTTP API Tests
 Executed via `scripts/Test-BrowserAndSecurityAcceptance.ps1`:
 
-- `internal/httpapi` — `ok` (`1.491s`)
-- `internal/auth` — `ok` (`0.094s`)
-- `web` — `ok` (`0.364s`)
-- `cmd/web` — `ok` (`0.225s`)
+- `internal/httpapi` — `ok` (`1.435s`)
+- `internal/auth` — `ok` (`0.142s`)
+- `web` — `ok` (`0.408s`)
+- `cmd/web` — `ok` (`0.371s`)
 
 ### 1.2 Browser Matrix, Accessibility & Customer/Ops Journeys
 Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSecurityAcceptance.ps1`):
@@ -34,10 +34,12 @@ Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSe
   - **Viewports:** `320x568`, `390x844`, `1280x800`
   - **Routes:** `/`, `/cart`, `/checkout`, `/dashboard`
   - **Accessibility & Layout Checks:** Verified zero horizontal overflow, accessible labels/names on form controls and buttons, and zero unexpected console/page errors or 5xx responses across all engine/viewport/route combinations.
-  - **Journeys Verified (UI-Driven `/checkout` → `/order/ord_r29_1` → `#payOrder` / `#refreshOrder`):**
+  - **Journeys Verified (UI-Driven `/checkout` → `/order/ord_r29_1` → `#acceptQuote` / `#payOrder` / `#refreshOrder`):**
     - Checkout `paid` flow → `PAID` (`Payment confirmed`, receipt `QWE123RTY`)
     - Checkout `failed` flow → `FAILED` (`User cancelled`, retry `#payOrder` visible)
     - Checkout `pending` flow → `PENDING` (`Check your phone`)
+    - Delivery `quote` flow → `ACCEPTED` (deferred payment gated until `#acceptQuote`, payable total `2,850` verified; `pay_now` is the sole checkout payment option in `web/checkout.templ`)
+    - Staff `exchange` UI lifecycle (`create`, `inspect`, `approve`, `complete`) and role boundaries (`owner`, `employee`, `permitted-employee`, `customer`) → verified in `web/admin.browser.cjs` (executed by `scripts/Test-BrowserAndSecurityAcceptance.ps1`)
 
 ### 1.3 Accessibility Fix Applied During R29 Audit
 - **[web/static/cart.js](../../web/static/cart.js):** Added explicit `aria-label` attributes (`Decrease quantity for <product>`, `Quantity for <product>`, `Increase quantity for <product>`) to `/cart` quantity `<input>` and `−`/`+` buttons after the Playwright accessibility audit flagged unlabeled interactive controls.
