@@ -87,15 +87,16 @@ function renderCart() {
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
-          <button class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-dec="${id}">−</button>
+          <button aria-label="Decrease quantity for ${escapeHTML(p.name)}" class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-dec="${id}">−</button>
           <input
+            aria-label="Quantity for ${escapeHTML(p.name)}"
             class="w-14 text-center atelier-input rounded-[8px] py-1 text-sm bg-[#1c1813] border border-[#72634e] text-[#faf7f2]"
             type="number"
             min="1"
             value="${qty}"
             data-qty="${id}"
           />
-          <button class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-inc="${id}">+</button>
+          <button aria-label="Increase quantity for ${escapeHTML(p.name)}" class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-inc="${id}">+</button>
         </div>
       </div>`;
     })

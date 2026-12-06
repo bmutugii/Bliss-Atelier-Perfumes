@@ -1,0 +1,52 @@
+﻿{
+    "capturedUtc":  "2026-12-06T06:49:24.0220733Z",
+    "commit":  "62ef227",
+    "goTestsPassed":  true,
+    "browserAcceptance":  {
+                              "engines":  [
+                                              {
+                                                  "engine":  "chromium",
+                                                  "passed":  true
+                                              },
+                                              {
+                                                  "engine":  "firefox",
+                                                  "passed":  true
+                                              },
+                                              {
+                                                  "engine":  "webkit",
+                                                  "passed":  true
+                                              }
+                                          ],
+                              "viewports":  [
+                                                "320x568",
+                                                "390x844",
+                                                "1280x800"
+                                            ],
+                              "routes":  [
+                                             "/",
+                                             "/cart",
+                                             "/checkout",
+                                             "/dashboard"
+                                         ],
+                              "journeys":  {
+                                               "paid":  "PAID",
+                                               "failed":  "FAILED",
+                                               "pending":  "PENDING",
+                                               "quote":  "ACCEPTED"
+                                           }
+                          },
+    "stagingSecurityChecks":  {
+                                  "targetUrl":  "http://129.151.166.196",
+                                  "hasNoSniff":  true,
+                                  "hasFrameDeny":  true,
+                                  "hasReferrerPolicy":  true,
+                                  "homeStatus":  200,
+                                  "productStatus":  404,
+                                  "missingProductStatus":  404,
+                                  "adminUsersStatus":  401,
+                                  "opsOrdersStatus":  401,
+                                  "opsExchangesStatus":  401,
+                                  "orderPollUnauthStatus":  401,
+                                  "invalidOrderStatus":  400
+                              }
+}
