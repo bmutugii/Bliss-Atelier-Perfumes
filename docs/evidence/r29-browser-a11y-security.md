@@ -1,8 +1,8 @@
 # R29 Browser, Accessibility, and Security Acceptance Evidence
 
 **Issue:** `#35` (`[R29] Complete browser, accessibility and security acceptance`)  
-**Captured (UTC):** `2026-12-06T00:33:51.8129434Z`  
-**Base Commit:** `da3bf1b` (`develop`)  
+**Captured (UTC):** `2026-12-06T01:04:26.9026003Z`  
+**Base Commit:** `ba53362` (`feat/r29-acceptance`)  
 **Machine-Readable Evidence:** [docs/evidence/r29-browser-a11y-security.json](r29-browser-a11y-security.json)  
 **Acceptance Runner:** [scripts/Test-BrowserAndSecurityAcceptance.ps1](../../scripts/Test-BrowserAndSecurityAcceptance.ps1)  
 **Playwright Acceptance Suite:** [web/acceptance.browser.cjs](../../web/acceptance.browser.cjs)
@@ -14,10 +14,10 @@
 ### 1.1 Go Security, Auth, Web, and HTTP API Tests
 Executed via `scripts/Test-BrowserAndSecurityAcceptance.ps1`:
 
-- `internal/httpapi` — `ok` (`1.417s`)
-- `internal/auth` — `ok` (`0.110s`)
-- `web` — `ok` (`0.391s`)
-- `cmd/web` — `ok` (`0.399s`)
+- `internal/httpapi` — `ok` (`1.437s`)
+- `internal/auth` — `ok` (`0.084s`)
+- `web` — `ok` (`0.521s`)
+- `cmd/web` — `ok` (`0.240s`)
 
 ### 1.2 Browser Matrix, Accessibility & Customer/Ops Journeys
 Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSecurityAcceptance.ps1`):
@@ -34,11 +34,10 @@ Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSe
   - **Viewports:** `320x568`, `390x844`, `1280x800`
   - **Routes:** `/`, `/cart`, `/checkout`, `/dashboard`
   - **Accessibility & Layout Checks:** Verified zero horizontal overflow, accessible labels/names on form controls and buttons, and zero unexpected console/page errors or 5xx responses across all engine/viewport/route combinations.
-  - **Journeys Verified:**
-    - Checkout `paid` flow → `PAID`
-    - Checkout `failed` flow → `FAILED`
-    - Checkout `pending` flow → `PENDING`
-    - Exchange RBAC → customer blocked (`403`), permitted staff allowed (`201`)
+  - **Journeys Verified (UI-Driven `/checkout` → `/order/ord_r29_1` → `#payOrder` / `#refreshOrder`):**
+    - Checkout `paid` flow → `PAID` (`Payment confirmed`, receipt `QWE123RTY`)
+    - Checkout `failed` flow → `FAILED` (`User cancelled`, retry `#payOrder` visible)
+    - Checkout `pending` flow → `PENDING` (`Check your phone`)
 
 ### 1.3 Accessibility Fix Applied During R29 Audit
 - **[web/static/cart.js](../../web/static/cart.js):** Added explicit `aria-label` attributes (`Decrease quantity for <product>`, `Quantity for <product>`, `Increase quantity for <product>`) to `/cart` quantity `<input>` and `−`/`+` buttons after the Playwright accessibility audit flagged unlabeled interactive controls.
@@ -69,8 +68,9 @@ Target: `http://129.151.166.196` (OCI `VM.Standard.E2.1.Micro`, `af-johannesburg
 
 - **Schema / Config / API Changes:** `N/A` — this change adds browser/security acceptance tests, evidence documentation, and `aria-label` attributes in `web/static/cart.js`. No database migrations, API contracts, or server configuration files were altered.
 - **Authorization & Access Control:**
-  - Local `web/admin.browser.cjs` and `web/acceptance.browser.cjs` verified customer vs. employee vs. permitted-employee vs. owner boundaries, including exchange creation RBAC (`403` customer / `201` staff).
-  - Live OCI staging confirmed unauthenticated requests to `/api/admin/users`, `/api/ops/orders`, `/api/ops/exchanges`, and `/api/orders/1` all fail closed with `401`.
+  - Local `web/admin.browser.cjs` verified customer vs. employee vs. permitted-employee vs. owner UI boundaries.
+  - Server-side exchange RBAC (`403` unauthenticated/non-staff, `201` staff) is verified by `internal/httpapi` Go tests (`exchange_routes_test.go`, `rbac_test.go`).
+  - Live OCI staging confirmed unauthenticated requests to `/api/admin/users`, `/api/operations/orders`, `/api/operations/exchanges`, and `/api/orders/nonexistent-r29/payment-status` all fail closed with `401`.
 - **Secrets, PII & Operational Signals:**
   - `web/pwa.browser.cjs` confirmed no sensitive pages or API responses are cached by the service worker.
   - CI runs `gitleaks` and `govulncheck` via `scripts/ci/security.sh` (`Security and contracts` workflow) on every PR to `develop`.
