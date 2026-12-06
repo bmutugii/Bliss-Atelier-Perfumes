@@ -1577,3 +1577,265 @@ label {
 .pwa-ios-banner[hidden] {
   display: none !important;
 }
+
+/* Landing page — Coastal hero */
+.landing-hero {
+  position: relative;
+  min-height: 680px;
+  height: 85svh;
+  overflow: hidden;
+  isolation: isolate;
+  background: #CDB69C;
+}
+
+.landing-hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+  z-index: -2;
+}
+
+.landing-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg, rgba(45, 30, 18, 0.4), transparent 75%
+  );
+  z-index: -1;
+}
+
+.landing-hero-copy {
+  padding: clamp(2rem, 7vw, 7rem);
+  color: #FFF8EF;
+}
+
+.landing-hero-copy h1 {
+  font: 400 clamp(4rem, 8vw, 8rem)/0.95
+    "Playfair Display", Georgia, serif;
+  margin: 0;
+}
+
+.landing-gold-line {
+  display: inline-block;
+  width: clamp(50px, 8vw, 120px);
+  height: 2px;
+  background: #D9AC54;
+  vertical-align: middle;
+}
+
+.landing-hero-copy p {
+  max-width: 320px;
+  margin: 1.5rem 0;
+  font: italic 1.25rem/1.6 Georgia, serif;
+}
+
+.landing-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.9rem 1.8rem;
+  background: #482510;
+  color: #FFF8EF;
+  border-radius: 999px;
+  text-decoration: none;
+}
+
+.landing-cta:hover {
+  background: #633A20;
+}
+
+@media (max-width: 640px) {
+  .landing-hero {
+    min-height: 580px;
+    height: 80svh;
+  }
+
+  .landing-hero-copy {
+    padding: 2.5rem 1.5rem;
+  }
+
+  .landing-hero-copy h1 {
+    font-size: 3.8rem;
+  }
+
+  .landing-hero-copy p {
+    font-size: 1rem;
+  }
+}
+
+/* Landing navigation */
+body:has(.landing-main) .site-header {
+  position: absolute;
+  top: 20px;
+  left: 4%;
+  right: 4%;
+  z-index: 40;
+  background: rgba(255, 248, 239, 0.88);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 40px;
+  box-shadow: 0 8px 30px rgba(72, 37, 16, 0.08);
+  color: #482510;
+}
+
+body:has(.landing-main) .site-header-inner {
+  min-height: 76px;
+  gap: 1rem;
+}
+
+body:has(.landing-main) .site-brand,
+body:has(.landing-main) .site-brand span,
+body:has(.landing-main) .site-nav a,
+body:has(.landing-main) .site-search,
+body:has(.landing-main) .site-cart,
+body:has(.landing-main) .account-menu summary {
+  color: #482510;
+}
+
+body:has(.landing-main) .landing-hero-copy {
+  padding-top: 150px;
+}
+
+.site-search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+
+/* Navigation logo */
+.site-logo {
+  display: block;
+  width: auto;
+  height: 60px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.site-brand {
+  flex-shrink: 0;
+}
+
+
+/* Signature Scents */
+.landing-signature {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: linear-gradient(135deg, #FFF8EF, #E8D5BF);
+  color: #482510;
+}
+.landing-signature img {
+  width: 100%;
+  height: 360px;
+  object-fit: cover;
+}
+.landing-editorial-copy {
+  padding: clamp(2rem, 4vw, 4rem);
+  align-self: center;
+}
+.landing-editorial-copy::before {
+  content: "";
+  display: block;
+  width: 60px;
+  height: 2px;
+  background: #D9AC54;
+  margin-bottom: 20px;
+}
+.landing-editorial-copy h2 {
+  font: 400 2.8rem "Playfair Display", Georgia, serif;
+}
+.landing-editorial-copy p {
+  margin: 1.25rem 0;
+  font-size: 1.1rem;
+  max-width: 480px;
+  line-height: 1.8;
+}
+.landing-outline-cta {
+  display: inline-block;
+  border: 1px solid #482510;
+  padding: 12px 24px;
+  border-radius: 30px;
+  color: #482510;
+}
+@media (max-width: 640px) {
+  .landing-signature {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Landing brand benefits */
+.landing-benefits {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem;
+  padding: 3rem 6%;
+  background: #F5E9DD;
+  color: #482510;
+  text-align: center;
+}
+
+.landing-benefit svg {
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 1rem;
+}
+
+.landing-benefit h3 {
+  font: 400 1.25rem "Playfair Display", Georgia, serif;
+  margin-bottom: 0.5rem;
+}
+
+.landing-benefit p {
+  font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .landing-benefits {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+  }
+}
+
+/* Landing footer */
+body:has(.landing-main) .site-footer {
+  background: #F5E9DD;
+  color: #482510;
+  border-top: 1px solid #D9AC54;
+  margin-top: 0;
+}
+
+body:has(.landing-main) .site-footer :is(h4, p, .lux-brand, .footer-link, .social-btn) {
+  color: #482510;
+}
+
+body:has(.landing-main) .footer-link:hover {
+  color: #92652D;
+}
+
+body:has(.landing-main) .social-btn {
+  background: transparent;
+  border: 1px solid #482510;
+}
+
+/* Landing navbar alignment */
+body:has(.landing-main) .site-header-inner {
+  max-width: none;
+  box-sizing: border-box;
+  padding-inline: 24px;
+}
+
+body:has(.landing-main) .site-brand {
+  margin-right: auto;
+  flex-shrink: 0;
+}
+
+body:has(.landing-main) .site-logo {
+  height: 60px;
+  width: auto;
+  object-fit: contain;
+}

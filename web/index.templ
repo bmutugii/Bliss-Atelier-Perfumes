@@ -6,30 +6,47 @@ import (
 )
 
 templ IndexPage(products []catalog.Product) {
-	{{ heroImage := "" }}
-	{{ heroName := "Bliss Atelier Perfumes" }}
-	if len(products) > 0 {
-		{{ heroName = products[0].Name }}
-		if len(products[0].Images) > 0 {
-			{{ heroImage = products[0].Images[0] }}
-		}
-	}
-	<main class="storefront-main">
-		<section class="editorial-hero" aria-labelledby="homeTitle">
-			<div class="editorial-hero-copy">
-				<p class="editorial-eyebrow">Bliss Atelier · As you wish</p>
-				<h1 id="homeTitle">Find the scent that feels like you.</h1>
-				<p class="editorial-intro">A considered collection for every mood and moment.</p>
-				<a class="editorial-cta" href="#collection">Explore fragrances <span aria-hidden="true">→</span></a>
-			</div>
-			<div class="editorial-hero-image">
-				if heroImage != "" {
-					<img src={ heroImage } alt={ "Featured fragrance: " + heroName } fetchpriority="high" />
-				} else {
-					<div class="editorial-hero-placeholder" aria-hidden="true">BP</div>
-				}
-			</div>
-		</section>
+        <main class="storefront-main landing-main">
+                <section class="landing-hero" aria-labelledby="homeTitle">
+                        <img class="landing-hero-bg" src="/img/landing/hero-coastal.webp" alt="Bliss Atelier perfumes on a sandy beach" fetchpriority="high"/>
+                        <div class="landing-hero-copy">
+                                <h1 id="homeTitle">Bliss <span class="landing-gold-line"></span><br/>Atelier</h1>
+                                <p>Long-lasting, oil-based perfumes crafted for every mood.</p>
+                                <a class="landing-cta" href="#collection">Shop Our Scents <span aria-hidden="true">→</span></a>
+                        </div>
+                </section>
+                <section class="landing-signature">
+                        <img src="/img/landing/signature.webp" alt="Bliss Atelier perfume shop and fragrance display" loading="lazy"/>
+                        <div class="landing-editorial-copy">
+                                <h2>Our Signature Scents</h2>
+                                <p>Discover a collection of luxurious, oil-based fragrances designed to complement your individuality.</p>
+                                <a class="landing-outline-cta" href="#collection">Explore the Collection</a>
+                        </div>
+                </section>
+                <section id="about" class="landing-signature landing-purpose">
+                        <div class="landing-editorial-copy">
+                                <h2>Fragrance with Purpose</h2>
+                                <p>We believe fragrance is more than a scent. It is an expression of identity, confidence and individuality.</p>
+                        </div>
+                        <img src="/img/landing/purpose.webp" alt="Bliss Atelier perfume bottles" loading="lazy"/>
+                </section>
+                <section class="landing-benefits" aria-label="Why Bliss Atelier">
+                        <div class="landing-benefit">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M12 3C9 8 5 12 5 16a7 7 0 0 0 14 0c0-4-4-8-7-13Z"/></svg>
+                                <h3>Oil-Based Formulas</h3>
+                                <p>Long-lasting fragrance</p>
+                        </div>
+                        <div class="landing-benefit">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="5" width="13" height="12" rx="1"/><path d="M15 9h4l3 4v4h-7"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+                                <h3>Mombasa Delivery</h3>
+                                <p>Delivered to your doorstep</p>
+                        </div>
+                        <div class="landing-benefit">
+                                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7Z"/><path d="m8 12 3 3 5-6"/></svg>
+                                <h3>Authentic &amp; Trusted</h3>
+                                <p>Quality you can trust</p>
+                        </div>
+                </section>
 		<section id="collection" class="collection-section" aria-labelledby="collectionTitle">
 			<div class="collection-heading">
 				<div>
