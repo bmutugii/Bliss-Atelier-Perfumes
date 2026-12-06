@@ -28,6 +28,7 @@ async function attachMockApi(context, mode) {
   const origin = new URL(base).origin;
   let retryCalled = false;
   let statusPollsAfterRetry = 0;
+  let quoteAccepted = false;
   await context.route("**/*", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -72,31 +73,68 @@ async function attachMockApi(context, mode) {
       phone: "254712345678",
       createdAt: new Date().toISOString(),
     };
+    const isQuote = mode === "quote";
     const order = {
       id: "ord_r29_1",
       payment_status: "PENDING",
-      delivery_option: "pickup",
+      delivery_option: isQuote ? "delivery" : "pickup",
       total_kes: 2500,
       hold_expires_at: hold,
       items: [{ product_name: "Arabian Wood", quantity: 1, subtotal_kes: 2500 }],
-      payable_breakdown: { payable_merchant_kes: 2500 },
+      payable_breakdown: isQuote ? undefined : { payable_merchant_kes: 2500 },
     };
     if (url.pathname === "/api/orders" && req.method() === "POST") {
-      if (mode === "paid" || mode === "pending" || mode === "failed") {
+      if (mode === "paid" || mode === "pending" || mode === "failed" || isQuote) {
         return route.fulfill({
           status: 201,
           contentType: "application/json",
           body: JSON.stringify({
             order: {
               ...order,
-              deliveryOption: "pickup",
+              deliveryOption: isQuote ? "delivery" : "pickup",
               reservation: { expiresAt: hold },
             },
             guest_token: "tok_r29",
-            quote_required: false,
+            quote_required: isQuote,
           }),
         });
       }
+    }
+    if (url.pathname === "/api/orders/ord_r29_1/delivery-quote" && req.method() === "GET") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          quote: {
+            version: 1,
+            amount_kes: 350,
+            fee_recipient: "merchant",
+            arrangement: "Bodaboda to Nyali",
+            status: quoteAccepted ? "accepted" : "pending",
+            expires_at: hold,
+          },
+          breakdown: quoteAccepted
+            ? { payable_merchant_kes: 2850, customer_direct_kes: 0 }
+            : undefined,
+        }),
+      });
+    }
+    if (url.pathname === "/api/orders/ord_r29_1/delivery-quote/accept" && req.method() === "POST") {
+      quoteAccepted = true;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          quote: {
+            version: 1,
+            amount_kes: 350,
+            fee_recipient: "merchant",
+            arrangement: "Bodaboda to Nyali",
+            status: "accepted",
+            expires_at: hold,
+          },
+        }),
+      });
     }
     if (url.pathname === "/api/orders/ord_r29_1/retry-payment" && req.method() === "POST") {
       retryCalled = true;
@@ -247,7 +285,7 @@ async function run() {
 
   const browser = await browsers.chromium.launch({ headless: true });
   try {
-    for (const mode of ["paid", "failed", "pending"]) {
+    for (const mode of ["paid", "failed", "pending", "quote"]) {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
       await ctx.addInitScript(() => {
         if (!localStorage.getItem("cart")) {
@@ -260,29 +298,41 @@ async function run() {
       await p.locator("#checkoutTotal").filter({ hasText: "2500" }).waitFor();
       await p.fill("#customerName", "Test Shopper");
       await p.fill("#customerPhone", "0712345678");
-      await p.check("input[name=delivery][value=pickup]");
-      await p.click("#placeOrder");
-      await p.waitForURL("**/order/ord_r29_1");
-      await p.waitForSelector("#payOrder:visible");
-      await p.click("#payOrder");
-      await p.waitForFunction(() =>
-        document.getElementById("paymentTitle").textContent.includes("Check your phone")
-      );
-      await p.click("#refreshOrder");
-      if (mode === "paid") {
-        await p.waitForFunction(() =>
-          document.getElementById("paymentTitle").textContent === "Payment confirmed"
-        );
-        assert.match(await p.textContent("#paymentReceipt"), /QWE123RTY/);
-      } else if (mode === "failed") {
+      if (mode === "quote") {
+        await p.check("input[name=delivery][value=delivery]");
+        await p.fill("#customerLocation", "Nyali Links Road");
+        await p.click("#placeOrder");
+        await p.waitForURL("**/order/ord_r29_1");
+        await p.waitForSelector("#acceptQuote:visible");
+        await p.click("#acceptQuote");
         await p.waitForSelector("#payOrder:visible");
-        assert.match(await p.textContent("#paymentMessage"), /User cancelled/);
+        assert.match(await p.textContent("#payableTotal"), /2,850/);
+        results.journeys.quote = "ACCEPTED";
       } else {
+        await p.check("input[name=delivery][value=pickup]");
+        await p.click("#placeOrder");
+        await p.waitForURL("**/order/ord_r29_1");
+        await p.waitForSelector("#payOrder:visible");
+        await p.click("#payOrder");
         await p.waitForFunction(() =>
           document.getElementById("paymentTitle").textContent.includes("Check your phone")
         );
+        await p.click("#refreshOrder");
+        if (mode === "paid") {
+          await p.waitForFunction(() =>
+            document.getElementById("paymentTitle").textContent === "Payment confirmed"
+          );
+          assert.match(await p.textContent("#paymentReceipt"), /QWE123RTY/);
+        } else if (mode === "failed") {
+          await p.waitForSelector("#payOrder:visible");
+          assert.match(await p.textContent("#paymentMessage"), /User cancelled/);
+        } else {
+          await p.waitForFunction(() =>
+            document.getElementById("paymentTitle").textContent.includes("Check your phone")
+          );
+        }
+        results.journeys[mode] = mode.toUpperCase();
       }
-      results.journeys[mode] = mode.toUpperCase();
       await ctx.close();
     }
   } finally {
