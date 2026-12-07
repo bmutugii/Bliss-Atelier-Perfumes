@@ -75,6 +75,7 @@ Installed the systemd backup timer via `scripts/install-backup-schedule.sh`:
   - Bucket: `bliss-atelier-backups` (OCI Always Free Standard Object Storage, `NoPublicAccess`, namespace `axedufbnmtcu`)
   - Write-only Pre-Authenticated Request (`AnyObjectWrite`, expires `2027-12-06T00:00:00Z`) stored at `/etc/bliss-atelier/oci-backup-par` (`root:bliss-backup`, mode `0640`)
   - Systemd drop-in `/etc/systemd/system/bliss-atelier-backup.service.d/oci-sync.conf` invokes `scripts/sync-backups-to-oci.sh` via `ExecStartPost` after each backup (`OCI_BACKUP_SYNC_OK synced=4` verified for `2026-12-03` through `2026-12-06`).
+  - Remote Retention Lifecycle Policy: `scripts/oci-backup-lifecycle.json` (`expire-backups-after-30-days`: `DELETE` `backup-*` objects after `30` days, matching `RETENTION_DAYS=30`) applied on `bliss-atelier-backups` with IAM policy `bliss-objectstorage-lifecycle` (`Allow service objectstorage-af-johannesburg-1 to manage object-family in tenancy`) and verified via `oci os object-lifecycle-policy get`.
 
 ---
 
