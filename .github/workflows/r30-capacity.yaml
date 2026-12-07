@@ -47,20 +47,21 @@ jobs:
 
       - name: Run R30 capacity and recovery suite
         shell: pwsh
+        env:
+          R30_PROFILE: ${{ inputs.profile || 'smoke' }}
+          STAGING_URL: ${{ inputs.staging_url }}
         run: |
-          $profileName = '${{ inputs.profile }}'
-          if (-not $profileName) { $profileName = 'smoke' }
-          $staging = '${{ inputs.staging_url }}'
-          if ($staging) {
-            ./scripts/Test-R30CapacityAndRecovery.ps1 -Profile $profileName -ImageTag r30-ci -StagingUrl $staging
+          if ($env:STAGING_URL) {
+            ./scripts/Test-R30CapacityAndRecovery.ps1 -Profile $env:R30_PROFILE -ImageTag r30-ci -StagingUrl $env:STAGING_URL -OutputPath .local/r30-capacity-and-recovery.json
           } else {
-            ./scripts/Test-R30CapacityAndRecovery.ps1 -Profile $profileName -ImageTag r30-ci
+            ./scripts/Test-R30CapacityAndRecovery.ps1 -Profile $env:R30_PROFILE -ImageTag r30-ci -OutputPath .local/r30-capacity-and-recovery.json
           }
 
       - name: Upload R30 capacity evidence
-        if: always()
+        if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: r30-capacity-evidence
-          path: docs/evidence/r30-capacity-and-recovery.json
+          path: .local/r30-capacity-and-recovery.json
+          if-no-files-found: error
           retention-days: 14
