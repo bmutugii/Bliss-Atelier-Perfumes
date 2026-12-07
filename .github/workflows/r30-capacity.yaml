@@ -1,0 +1,66 @@
+name: R30 Capacity & Recovery
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: R30 workload profile
+        required: true
+        default: smoke
+        type: choice
+        options:
+          - smoke
+          - full
+          - soak
+      staging_url:
+        description: Optional staging URL for read-only baseline
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - feat/r30-capacity-gates
+
+permissions:
+  contents: read
+
+jobs:
+  r30-capacity:
+    name: R30 capacity (${{ inputs.profile || 'smoke' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up matching Go toolchain
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Docker core images
+        shell: pwsh
+        run: ./scripts/Test-DockerCore.ps1 -ImageTag r30-ci
+
+      - name: Run R30 capacity and recovery suite
+        shell: pwsh
+        run: |
+          $profileName = '${{ inputs.profile }}'
+          if (-not $profileName) { $profileName = 'smoke' }
+          $staging = '${{ inputs.staging_url }}'
+          if ($staging) {
+            ./scripts/Test-R30CapacityAndRecovery.ps1 -Profile $profileName -ImageTag r30-ci -StagingUrl $staging
+          } else {
+            ./scripts/Test-R30CapacityAndRecovery.ps1 -Profile $profileName -ImageTag r30-ci
+          }
+
+      - name: Upload R30 capacity evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: r30-capacity-evidence
+          path: docs/evidence/r30-capacity-and-recovery.json
+          retention-days: 14
