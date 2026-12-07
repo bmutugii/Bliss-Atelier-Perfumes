@@ -1,0 +1,14 @@
+[
+  {
+    "name": "expire-backups-after-30-days",
+    "action": "DELETE",
+    "timeAmount": 30,
+    "timeUnit": "DAYS",
+    "isEnabled": true,
+    "objectNameFilter": {
+      "inclusionPrefixes": [
+        "backup-"
+      ]
+    }
+  }
+]
