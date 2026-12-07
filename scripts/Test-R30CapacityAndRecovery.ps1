@@ -67,9 +67,11 @@ function Invoke-Sql([string]$Query) {
 }
 
 function Measure-Latency([string]$Url, [int]$Count) {
+    $curlBin = if ($env:OS -eq 'Windows_NT') { 'curl.exe' } else { 'curl' }
+    $nullTarget = if ($env:OS -eq 'Windows_NT') { 'NUL' } else { '/dev/null' }
     $times = New-Object System.Collections.Generic.List[double]
     for ($i = 0; $i -lt $Count; $i++) {
-        $raw = & curl.exe -sS -m 20 -o NUL -w "%{http_code} %{time_total}" $Url
+        $raw = & $curlBin -sS -m 20 -o $nullTarget -w "%{http_code} %{time_total}" $Url
         if ($LASTEXITCODE -ne 0) { throw "curl failed for $Url" }
         $parts = ($raw -split '\s+')
         if ($parts[0] -ne '200') { throw "Unexpected status $($parts[0]) from $Url" }
@@ -111,10 +113,10 @@ try {
     $overrideYaml = @"
 services:
   db:
-    mem_limit: 512m
+    mem_limit: 1g
     cpus: 2.0
   api:
-    mem_limit: 256m
+    mem_limit: 512m
     cpus: 2.0
   frontend:
     mem_limit: 256m
