@@ -272,6 +272,7 @@ services:
     Write-Output "[$runId] Exercising pg_dump backup and post-restore reconciliation"
     Invoke-Compose @('stop', 'api', 'frontend') | Out-Null
     Invoke-Compose @('exec', '-T', 'db', 'sh', '-c', 'pg_dump -U bliss_admin -d bliss_dev --clean --if-exists -f /tmp/r30-backup.sql && psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev -f /tmp/r30-backup.sql >/dev/null && rm -f /tmp/r30-backup.sql') | Out-Null
+    Invoke-Compose @('run', '--rm', 'migrate') | Out-Null
     Invoke-Compose @('up', '-d', '--no-deps', 'api', 'frontend') | Out-Null
     $postRestoreOrders = [int](Invoke-Sql 'SELECT COUNT(*) FROM public."Order"')
     $negStock = [int](Invoke-Sql 'SELECT COUNT(*) FROM public.catalog_product WHERE stock < 0')
