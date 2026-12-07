@@ -12,6 +12,7 @@ $runId = 'bap-r30-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $secretDir = Join-Path ([IO.Path]::GetTempPath()) $runId
 $k6OutDir = Join-Path ([IO.Path]::GetTempPath()) ($runId + '-k6')
 New-Item -ItemType Directory -Path $secretDir, $k6OutDir -Force | Out-Null
+if ($env:OS -ne 'Windows_NT') { & chmod 0777 $k6OutDir }
 
 $overrideFile = Join-Path $secretDir 'compose.r30.override.yaml'
 $savedEnv = @{}
@@ -67,9 +68,11 @@ function Invoke-Sql([string]$Query) {
 }
 
 function Measure-Latency([string]$Url, [int]$Count) {
+    $curlBin = if ($env:OS -eq 'Windows_NT') { 'curl.exe' } else { 'curl' }
+    $nullTarget = if ($env:OS -eq 'Windows_NT') { 'NUL' } else { '/dev/null' }
     $times = New-Object System.Collections.Generic.List[double]
     for ($i = 0; $i -lt $Count; $i++) {
-        $raw = & curl.exe -sS -m 20 -o NUL -w "%{http_code} %{time_total}" $Url
+        $raw = & $curlBin -sS -m 20 -o $nullTarget -w "%{http_code} %{time_total}" $Url
         if ($LASTEXITCODE -ne 0) { throw "curl failed for $Url" }
         $parts = ($raw -split '\s+')
         if ($parts[0] -ne '200') { throw "Unexpected status $($parts[0]) from $Url" }
@@ -111,10 +114,10 @@ try {
     $overrideYaml = @"
 services:
   db:
-    mem_limit: 512m
+    mem_limit: 1g
     cpus: 2.0
   api:
-    mem_limit: 256m
+    mem_limit: 512m
     cpus: 2.0
   frontend:
     mem_limit: 256m
@@ -268,7 +271,23 @@ services:
 
     Write-Output "[$runId] Exercising pg_dump backup and post-restore reconciliation"
     Invoke-Compose @('stop', 'api', 'frontend') | Out-Null
-    Invoke-Compose @('exec', '-T', 'db', 'sh', '-c', 'pg_dump -U bliss_admin -d bliss_dev --clean --if-exists -f /tmp/r30-backup.sql && psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev -f /tmp/r30-backup.sql >/dev/null && rm -f /tmp/r30-backup.sql') | Out-Null
+    Invoke-Compose @('exec', '-T', 'db', 'sh', '-c', 'pg_dump -Fc -U bliss_admin -d bliss_dev -f /tmp/r30-backup.dump') | Out-Null
+    @"
+DO `$`$
+DECLARE
+    stmt text;
+BEGIN
+    SELECT 'TRUNCATE TABLE ' || string_agg(format('%I.%I', schemaname, tablename), ', ') || ' RESTART IDENTITY CASCADE'
+    INTO stmt
+    FROM pg_tables
+    WHERE schemaname = 'public';
+    IF stmt IS NOT NULL THEN
+        EXECUTE stmt;
+    END IF;
+END `$`$;
+"@ | & docker compose -f (Join-Path $repoRoot 'compose.yaml') -f $overrideFile exec -T db psql -X -v ON_ERROR_STOP=1 -U bliss_admin -d bliss_dev | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to truncate tables before restore' }
+    Invoke-Compose @('exec', '-T', 'db', 'sh', '-c', 'pg_restore --data-only --disable-triggers --exit-on-error -U bliss_admin -d bliss_dev /tmp/r30-backup.dump && rm -f /tmp/r30-backup.dump') | Out-Null
     Invoke-Compose @('up', '-d', '--no-deps', 'api', 'frontend') | Out-Null
     $postRestoreOrders = [int](Invoke-Sql 'SELECT COUNT(*) FROM public."Order"')
     $negStock = [int](Invoke-Sql 'SELECT COUNT(*) FROM public.catalog_product WHERE stock < 0')

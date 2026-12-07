@@ -173,7 +173,12 @@ export default function () {
   if (roll < 0.98) {
     const res = http.post(
       `${targetUrl}/api/events/funnel`,
-      JSON.stringify({ event: 'catalog_view', path: '/' }),
+      JSON.stringify({
+        event_id: `r30-evt-${__VU}-${__ITER}-${Date.now()}`,
+        session_id: `r30-sess-${__VU}`,
+        event_type: 'catalog_view',
+        path: '/',
+      }),
       { headers: vuHeaders({ 'Content-Type': 'application/json' }) }
     );
     record(res, true);
