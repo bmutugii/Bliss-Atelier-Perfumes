@@ -12,6 +12,7 @@ $runId = 'bap-r30-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $secretDir = Join-Path ([IO.Path]::GetTempPath()) $runId
 $k6OutDir = Join-Path ([IO.Path]::GetTempPath()) ($runId + '-k6')
 New-Item -ItemType Directory -Path $secretDir, $k6OutDir -Force | Out-Null
+if ($env:OS -ne 'Windows_NT') { & chmod 0777 $k6OutDir }
 
 $overrideFile = Join-Path $secretDir 'compose.r30.override.yaml'
 $savedEnv = @{}
