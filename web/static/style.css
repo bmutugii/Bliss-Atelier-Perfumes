@@ -1588,6 +1588,14 @@ label {
   margin-top: 2rem;
 }
 
+.collection-standard {
+  margin: 0.35rem 0 0;
+  color: #dec9a8;
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
 .collection-pagination-pages {
   display: flex;
   flex-wrap: wrap;
