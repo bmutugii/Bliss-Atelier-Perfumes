@@ -3,6 +3,19 @@
 // --------------------
 const productGrid = document.getElementById("productGrid");
 const resultsCount = document.getElementById("resultsCount");
+const collectionPagination = document.getElementById("collectionPagination");
+const mobilePaginationQuery =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(max-width: 767px)")
+    : null;
+let currentPage = 1;
+
+function getPageSize() {
+  if (mobilePaginationQuery) {
+    return mobilePaginationQuery.matches ? 7 : 15;
+  }
+  return typeof window !== "undefined" && window.innerWidth && window.innerWidth <= 767 ? 7 : 15;
+}
 
 const searchInput = document.getElementById("searchInput");
 const categorySelect = document.getElementById("categorySelect");
@@ -96,7 +109,13 @@ function renderProducts() {
 
   resultsCount.textContent = String(filtered.length);
 
-  productGrid.innerHTML = filtered
+  const pageSize = getPageSize();
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  currentPage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = (currentPage - 1) * pageSize;
+  const pageItems = filtered.slice(startIndex, startIndex + pageSize);
+
+  productGrid.innerHTML = pageItems
     .map((p) => {
       const thumb = (p.images || [])[0] || "";
       const wa = buildWhatsAppMessage([
@@ -152,6 +171,41 @@ function renderProducts() {
     .join("");
 
   bindCardEvents();
+  renderPagination(totalPages);
+}
+
+function renderPagination(totalPages) {
+  if (!collectionPagination) return;
+  if (totalPages <= 1) {
+    collectionPagination.hidden = true;
+    collectionPagination.innerHTML = "";
+    return;
+  }
+  collectionPagination.hidden = false;
+  const pageButtons = [];
+  for (let i = 1; i <= totalPages; i += 1) {
+    const activeAttr = i === currentPage ? ' aria-current="page"' : "";
+    pageButtons.push(
+      `<button type="button" class="collection-pagination-btn" data-page="${i}" aria-label="Page ${i}"${activeAttr}>${i}</button>`,
+    );
+  }
+  collectionPagination.innerHTML = `
+    <button type="button" class="collection-pagination-btn" data-page="${currentPage - 1}" ${currentPage <= 1 ? "disabled" : ""} aria-label="Previous page">Previous</button>
+    <div class="collection-pagination-pages">${pageButtons.join("")}</div>
+    <button type="button" class="collection-pagination-btn" data-page="${currentPage + 1}" ${currentPage >= totalPages ? "disabled" : ""} aria-label="Next page">Next</button>
+    <span class="collection-pagination-status">Page ${currentPage} of ${totalPages}</span>
+  `;
+  collectionPagination.querySelectorAll("[data-page]").forEach((btn) => {
+    btn.onclick = () => {
+      const targetPage = Number(btn.dataset.page);
+      if (!Number.isFinite(targetPage) || targetPage < 1 || targetPage > totalPages || targetPage === currentPage) {
+        return;
+      }
+      currentPage = targetPage;
+      renderProducts();
+      document.getElementById("collection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  });
 }
 
 function bindCardEvents() {
@@ -449,19 +503,26 @@ window.addEventListener("scroll", updateBackToTopVisibility, { passive: true });
 // --------------------
 // FILTER EVENTS
 // --------------------
-searchInput?.addEventListener("input", renderProducts);
-categorySelect?.addEventListener("change", renderProducts);
+searchInput?.addEventListener("input", () => {
+  currentPage = 1;
+  renderProducts();
+});
+categorySelect?.addEventListener("change", () => {
+  currentPage = 1;
+  renderProducts();
+});
 genderSelect?.addEventListener("change", (e) => {
+  currentPage = 1;
   updateCategorySelectOptions(e.target.value);
   renderProducts();
 });
+mobilePaginationQuery?.addEventListener("change", () => {
+  if (productGrid) renderProducts();
+});
 
-// --------------------
-// INIT
-// --------------------
 renderFilterOptions();
 bindCardEvents();
-if (productGrid && productGrid.children.length === 0) {
+if (productGrid) {
   renderProducts();
 }
 updateCartBadges();
