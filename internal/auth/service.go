@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/rediscache"
 )
@@ -23,6 +24,7 @@ var (
 	ErrInvalidCSRF               = errors.New("invalid or expired csrf token")
 	ErrPermissionDenied          = errors.New("permission denied: insufficient authority")
 	ErrBootstrapNotAllowed       = errors.New("initial owner bootstrap is already completed or target account not found")
+	ErrInvalidDisplayName        = errors.New("display name must be between 1 and 120 characters")
 )
 
 // Service coordinates authentication, session state, anti-CSRF, and RBAC authorization.
@@ -654,8 +656,8 @@ func (s *Service) evictCachedSession(ctx context.Context, tokenHash string) {
 
 func (s *Service) UpdateProfileName(ctx context.Context, userID string, name string, tokenHash string) (*User, error) {
 	trimmed := strings.TrimSpace(name)
-	if trimmed == "" || len(trimmed) > 120 {
-		return nil, errors.New("display name must be between 1 and 120 characters")
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > 120 {
+		return nil, ErrInvalidDisplayName
 	}
 	updater, ok := s.store.(interface {
 		UpdateUserName(context.Context, string, string) (*User, error)
