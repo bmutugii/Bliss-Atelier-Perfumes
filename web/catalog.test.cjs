@@ -502,6 +502,11 @@ test("wishlist persistence, toggle, and moveToCart honor catalog freshness", () 
   assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), false);
   assert.strictEqual(vm.runInContext("cart.p1", ctx), 1);
 
+  vm.runInContext('PRODUCTS[0].stock = 1; toggleWishlist("p1")', ctx);
+  assert.strictEqual(vm.runInContext('moveToCart("p1")', ctx), false);
+  assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext("cart.p1", ctx), 1);
+
   vm.runInContext("clearWishlist()", ctx);
   assert.strictEqual(vm.runInContext("wishlistCount()", ctx), 0);
 
