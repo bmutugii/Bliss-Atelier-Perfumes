@@ -136,6 +136,17 @@ templ ProductCard(p catalog.Product) {
 				>
 					WhatsApp
 				</a>
+				<button
+					type="button"
+					class="wishlist-toggle-btn"
+					data-wishlist-toggle={ p.ID }
+					aria-pressed="false"
+					aria-label={ "Save " + p.Name + " to wishlist" }
+				>
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+						<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+					</svg>
+				</button>
 			</div>
 		</div>
 	</div>
@@ -172,6 +183,12 @@ templ ProductModal() {
 					<div class="product-modal-actions">
 						<button id="modalAddToCart" class="gold-btn py-3 rounded-[10px] font-semibold text-sm w-full">Add to Cart</button>
 						<a id="modalWhatsApp" href="#" target="_blank" rel="noreferrer" class="gold-outline-btn py-3 rounded-[10px] text-sm font-semibold text-center w-full block">WhatsApp Order</a>
+						<button id="modalWishlistBtn" type="button" class="wishlist-toggle-btn gold-outline-btn py-3 rounded-[10px] text-sm font-semibold w-full" data-wishlist-toggle="" aria-pressed="false" aria-label="Save to wishlist">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+								<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+							</svg>
+							<span>Save to Wishlist</span>
+						</button>
 					</div>
 				</div>
 			</div>

@@ -400,3 +400,119 @@ test("page scripts (app.js, cart.js, checkout.js) execute cleanly after shared.j
     "dashboard.js should run cleanly after shared.js",
   );
 });
+
+test("wishlist persistence, toggle, and moveToCart honor catalog freshness", () => {
+  const sharedCode = fs.readFileSync(__dirname + "/static/shared.js", "utf8");
+  const wishlistCode = fs.readFileSync(__dirname + "/static/wishlist.js", "utf8");
+  const storage = {};
+  const sampleCatalog = [
+    {
+      id: "p1",
+      name: "Arabian Wood",
+      slug: "arabian-wood",
+      category: "Woody",
+      gender: "Unisex",
+      notes: "Sandalwood, Cedar",
+      priceKes: 2500,
+      available: true,
+      images: ["img/arabian%20wood.jpeg"],
+    },
+    {
+      id: "p2",
+      name: "Velvet Oud",
+      slug: "velvet-oud",
+      category: "Oriental",
+      gender: "Unisex",
+      notes: "Oud, Rose",
+      priceKes: 2500,
+      available: false,
+      images: ["img/velvet%20oud.jpeg"],
+    },
+  ];
+
+  function makeWishlistContext(withCatalog) {
+    const doc = createMockDOM(withCatalog ? sampleCatalog : null);
+    const origGetById = doc.getElementById.bind(doc);
+    doc.getElementById = (id) => {
+      if (id === "cart-toast") return null;
+      return origGetById(id);
+    };
+    const origCreateElement = doc.createElement.bind(doc);
+    doc.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      el.querySelector = () => ({ textContent: "" });
+      el.classList = { add: () => {}, remove: () => {} };
+      return el;
+    };
+    if (!doc.body) {
+      doc.body = { appendChild: () => {} };
+    } else if (!doc.body.appendChild) {
+      doc.body.appendChild = () => {};
+    }
+    return vm.createContext({
+      document: doc,
+      window: {
+        location: { href: "" },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+      },
+      localStorage: {
+        getItem: (k) => (k in storage ? storage[k] : null),
+        setItem: (k, v) => {
+          storage[k] = String(v);
+        },
+        removeItem: (k) => {
+          delete storage[k];
+        },
+      },
+      setTimeout: () => {},
+      setInterval: () => {},
+      AbortSignal,
+      CustomEvent: class {
+        constructor(t, init) {
+          this.type = t;
+          this.detail = init && init.detail;
+        }
+      },
+      Event: class {
+        constructor(t) {
+          this.type = t;
+        }
+      },
+      Date,
+      fetch: async () => ({ ok: true, json: async () => ({ products: sampleCatalog }) }),
+      console,
+    });
+  }
+
+  const ctx = makeWishlistContext(true);
+  vm.runInContext(sharedCode, ctx);
+  assert.doesNotThrow(() => vm.runInContext(wishlistCode, ctx));
+
+  assert.strictEqual(vm.runInContext('toggleWishlist("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext("wishlistCount()", ctx), 1);
+
+  assert.strictEqual(vm.runInContext('toggleWishlist("p2")', ctx), true);
+  assert.strictEqual(vm.runInContext("wishlistCount()", ctx), 2);
+  assert.strictEqual(vm.runInContext('moveToCart("p2")', ctx), false);
+  assert.strictEqual(vm.runInContext('isWishlisted("p2")', ctx), true);
+
+  assert.strictEqual(vm.runInContext('moveToCart("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), false);
+  assert.strictEqual(vm.runInContext("cart.p1", ctx), 1);
+
+  vm.runInContext('PRODUCTS[0].stock = 1; toggleWishlist("p1")', ctx);
+  assert.strictEqual(vm.runInContext('moveToCart("p1")', ctx), false);
+  assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext("cart.p1", ctx), 1);
+
+  vm.runInContext("clearWishlist()", ctx);
+  assert.strictEqual(vm.runInContext("wishlistCount()", ctx), 0);
+
+  const staleCtx = makeWishlistContext(false);
+  vm.runInContext(sharedCode, staleCtx);
+  vm.runInContext(wishlistCode, staleCtx);
+  vm.runInContext('toggleWishlist("p1")', staleCtx);
+  assert.strictEqual(vm.runInContext('moveToCart("p1")', staleCtx), false);
+});
