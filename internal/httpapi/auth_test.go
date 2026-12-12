@@ -70,6 +70,17 @@ func (m *testAuthStore) GetUserByID(ctx context.Context, id string) (*auth.User,
 	return m.users[id], nil
 }
 
+func (m *testAuthStore) UpdateUserName(ctx context.Context, id string, name string) (*auth.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[id]
+	if !ok {
+		return nil, nil
+	}
+	u.Name = name
+	return u, nil
+}
+
 func (m *testAuthStore) GetUserByEmail(ctx context.Context, email string) (*auth.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
