@@ -18,7 +18,11 @@ function readScopedStore(storageKey) {
 function writeScopedStore(storageKey, store) {
   try {
     localStorage.setItem(storageKey, JSON.stringify(store));
-  } catch {}
+  } catch {
+    throw new Error(
+      "Browser storage is unavailable; could not save on this device.",
+    );
+  }
 }
 
 function loadSavedAddresses(scope = "guest") {
@@ -88,7 +92,6 @@ function loadAccountPreferences(scope = "guest") {
     notes: Array.isArray(saved?.notes) ? saved.notes : [],
     deliveryOption:
       saved?.deliveryOption === "pickup" ? "pickup" : "delivery",
-    updatesOptIn: Boolean(saved?.updatesOptIn),
   };
 }
 
@@ -98,7 +101,6 @@ function saveAccountPreferences(prefs, scope = "guest") {
     notes: Array.isArray(prefs?.notes) ? prefs.notes : [],
     deliveryOption:
       prefs?.deliveryOption === "pickup" ? "pickup" : "delivery",
-    updatesOptIn: Boolean(prefs?.updatesOptIn),
   };
   store[scope] = next;
   writeScopedStore(ACCOUNT_PREFS_KEY, store);
@@ -227,14 +229,28 @@ if (typeof document !== "undefined") {
 
       listEl.querySelectorAll("[data-set-default]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          setDefaultAddress(btn.dataset.setDefault, currentScope());
-          renderAddresses();
+          try {
+            setDefaultAddress(btn.dataset.setDefault, currentScope());
+            renderAddresses();
+          } catch (error) {
+            if ($("addressStatus")) {
+              $("addressStatus").textContent =
+                error.message || "Could not update default address.";
+            }
+          }
         });
       });
       listEl.querySelectorAll("[data-delete-address]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          deleteAddress(btn.dataset.deleteAddress, currentScope());
-          renderAddresses();
+          try {
+            deleteAddress(btn.dataset.deleteAddress, currentScope());
+            renderAddresses();
+          } catch (error) {
+            if ($("addressStatus")) {
+              $("addressStatus").textContent =
+                error.message || "Could not delete address.";
+            }
+          }
         });
       });
     }
@@ -248,9 +264,6 @@ if (typeof document !== "undefined") {
       });
       if ($("prefDeliveryOption")) {
         $("prefDeliveryOption").value = prefs.deliveryOption;
-      }
-      if ($("prefUpdates")) {
-        $("prefUpdates").checked = prefs.updatesOptIn;
       }
     }
 
@@ -354,22 +367,30 @@ if (typeof document !== "undefined") {
     if (addressForm) {
       addressForm.addEventListener("submit", (event) => {
         event.preventDefault();
-        saveAddress(
-          {
-            label: $("addrLabel")?.value,
-            recipient: $("addrRecipient")?.value,
-            phone: $("addrPhone")?.value,
-            area: $("addrArea")?.value,
-            notes: $("addrNotes")?.value,
-            isDefault: $("addrDefault")?.checked,
-          },
-          currentScope(),
-        );
-        addressForm.reset();
-        if ($("addressStatus")) {
-          $("addressStatus").textContent = "Address saved.";
+        const statusEl = $("addressStatus");
+        try {
+          saveAddress(
+            {
+              label: $("addrLabel")?.value,
+              recipient: $("addrRecipient")?.value,
+              phone: $("addrPhone")?.value,
+              area: $("addrArea")?.value,
+              notes: $("addrNotes")?.value,
+              isDefault: $("addrDefault")?.checked,
+            },
+            currentScope(),
+          );
+          addressForm.reset();
+          if (statusEl) {
+            statusEl.textContent = "Address saved.";
+          }
+          renderAddresses();
+        } catch (error) {
+          if (statusEl) {
+            statusEl.textContent =
+              error.message || "Could not save address on this device.";
+          }
         }
-        renderAddresses();
       });
     }
 
@@ -377,19 +398,26 @@ if (typeof document !== "undefined") {
     if (prefsForm) {
       prefsForm.addEventListener("submit", (event) => {
         event.preventDefault();
+        const statusEl = $("preferencesStatus");
         const notes = Array.from(
           prefsForm.querySelectorAll('input[name="notes"]:checked'),
         ).map((el) => el.value);
-        saveAccountPreferences(
-          {
-            notes,
-            deliveryOption: $("prefDeliveryOption")?.value,
-            updatesOptIn: $("prefUpdates")?.checked,
-          },
-          currentScope(),
-        );
-        if ($("preferencesStatus")) {
-          $("preferencesStatus").textContent = "Preferences saved.";
+        try {
+          saveAccountPreferences(
+            {
+              notes,
+              deliveryOption: $("prefDeliveryOption")?.value,
+            },
+            currentScope(),
+          );
+          if (statusEl) {
+            statusEl.textContent = "Preferences saved.";
+          }
+        } catch (error) {
+          if (statusEl) {
+            statusEl.textContent =
+              error.message || "Could not save preferences on this device.";
+          }
         }
       });
     }
