@@ -453,7 +453,14 @@ func registerAuthRoutes(mux *http.ServeMux, authService *auth.Service, checker *
 		}
 		updated, err := authService.UpdateProfileName(r.Context(), user.ID, payload.Name, ses.TokenHash)
 		if err != nil {
-			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusBadRequest)
+			w.Header().Set("Content-Type", "application/json")
+			if errors.Is(err, auth.ErrInvalidDisplayName) {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to update profile"})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
