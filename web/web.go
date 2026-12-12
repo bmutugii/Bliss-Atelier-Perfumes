@@ -245,6 +245,19 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 		render(w, r, "Wishlist", "/static/wishlist.js", WishlistPage())
 	})
 
+	mux.HandleFunc("GET /account", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
+	})
+	mux.HandleFunc("HEAD /account", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
+	})
+	mux.HandleFunc("GET /account.html", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
+	})
+	mux.HandleFunc("HEAD /account.html", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
+	})
+
 	mux.HandleFunc("GET /checkout", func(w http.ResponseWriter, r *http.Request) {
 		render(w, r, "Checkout", "/static/checkout.js", CheckoutPage())
 	})
