@@ -572,13 +572,45 @@ test("account.js manages scoped delivery addresses and preferences cleanly", () 
   assert.strictEqual(afterDelete[0].isDefault, true);
 
   vm.runInContext(
-    'saveAccountPreferences({ notes: ["Woody", "Oriental"], deliveryOption: "pickup", updatesOptIn: true }, "usr_1")',
+    'saveAccountPreferences({ notes: ["Woody", "Oriental"], deliveryOption: "pickup" }, "usr_1")',
     ctx,
   );
   const prefs = vm.runInContext('loadAccountPreferences("usr_1")', ctx);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(prefs)), {
     notes: ["Woody", "Oriental"],
     deliveryOption: "pickup",
-    updatesOptIn: true,
   });
+
+  const brokenStorageCtx = vm.createContext({
+    document: {
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+    window: { addEventListener: () => {} },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    },
+    console,
+  });
+  vm.runInContext(accountCode, brokenStorageCtx);
+  assert.throws(
+    () =>
+      vm.runInContext(
+        'saveAddress({ label: "Home", recipient: "Amina", phone: "0712345678", area: "Nyali" }, "usr_1")',
+        brokenStorageCtx,
+      ),
+    /Browser storage is unavailable/,
+  );
+  assert.throws(
+    () =>
+      vm.runInContext(
+        'saveAccountPreferences({ notes: ["Woody"], deliveryOption: "delivery" }, "usr_1")',
+        brokenStorageCtx,
+      ),
+    /Browser storage is unavailable/,
+  );
 });
