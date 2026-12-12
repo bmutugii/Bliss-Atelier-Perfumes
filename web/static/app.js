@@ -125,6 +125,7 @@ function renderProducts() {
       const eName = escapeHTML(p.name);
       const eGender = escapeHTML(p.gender ?? "Unisex");
       const eCategory = escapeHTML(p.category);
+      const eSize = escapeHTML(p.size);
       const eNotes = escapeHTML(p.notes);
       const eThumb = escapeHTML(thumb);
       const canBuy = catalogFresh() && p.available;
@@ -144,11 +145,16 @@ function renderProducts() {
         </div>
       </button>
       <div class="collection-card-content flex flex-col flex-1">
-        <div>
-          <div class="collection-card-category">${eGender} &bull; <a href="/categories/${encodeURIComponent(p.categorySlug)}">${eCategory}</a></div>
-          <h3 class="collection-card-name"><a href="/products/${encodeURIComponent(p.slug)}">${eName}</a></h3>
-          <p class="collection-card-notes">${eNotes}</p>
-          <p class="stock-badge" data-low="${p.stock > 0 && p.stock <= 5}">${!p.available ? (p.stock === 0 ? "Sold Out" : "Currently unavailable") : p.stock <= 5 ? "Only " + p.stock + " left in stock" : "In Stock"}</p>
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <div class="collection-card-category">${eGender} &bull; <a href="/categories/${encodeURIComponent(p.categorySlug)}">${eCategory}</a></div>
+            <h3 class="collection-card-name"><a href="/products/${encodeURIComponent(p.slug)}">${eName}</a></h3>
+            <p class="collection-card-notes">${eSize} &bull; ${eNotes}</p>
+            <p class="stock-badge" data-low="${p.stock > 0 && p.stock <= 5}">${!p.available ? (p.stock === 0 ? "Sold Out" : "Currently unavailable") : p.stock <= 5 ? "Only " + p.stock + " left in stock" : "In Stock"}</p>
+          </div>
+          <div class="collection-card-price-wrap">
+            <div class="collection-card-price">KES ${formatKes(p.priceKes)}</div>
+          </div>
         </div>
         <div class="collection-card-actions">
           <button class="collection-add gold-btn" data-add="${p.id}" ${canBuy ? "" : "disabled"}>
