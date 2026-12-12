@@ -1577,3 +1577,335 @@ label {
 .pwa-ios-banner[hidden] {
   display: none !important;
 }
+
+.site-wishlist {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #d8c4a1;
+  border-radius: 10px;
+  background: transparent;
+  color: #f7f3eb;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.site-wishlist:hover {
+  background: rgba(216, 196, 161, 0.14);
+}
+
+body:has(.landing-main) .site-wishlist {
+  color: #482510;
+  border-color: rgba(72, 37, 16, 0.24);
+  background: rgba(255, 248, 239, 0.72);
+}
+
+body:has(.landing-main) .site-wishlist:hover {
+  background: #f5e9dd;
+  border-color: #633a20;
+}
+
+.wishlist-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-width: 42px;
+  height: 42px;
+  padding: 0 0.75rem;
+  border: 1px solid rgba(217, 172, 84, 0.45);
+  border-radius: 10px;
+  background: transparent;
+  color: #e6cfa9;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+}
+
+.wishlist-toggle-btn:hover {
+  border-color: #d9ac54;
+  background: rgba(217, 172, 84, 0.12);
+}
+
+.wishlist-toggle-btn.is-wishlisted {
+  border-color: #d9ac54;
+  background: rgba(217, 172, 84, 0.18);
+  color: #d9ac54;
+}
+
+.wishlist-toggle-btn.is-wishlisted svg {
+  fill: currentColor;
+}
+
+.wishlist-page {
+  min-height: 70vh;
+  background: linear-gradient(180deg, #fff8ef 0%, #f5e9dd 100%);
+  color: #482510;
+  padding: 2.5rem 1.25rem 4rem;
+  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+}
+
+.wishlist-shell {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.wishlist-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid #e8d5bf;
+  margin-bottom: 2rem;
+}
+
+.wishlist-eyebrow {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #633a20;
+}
+
+.wishlist-title {
+  margin: 0.35rem 0 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: clamp(1.85rem, 3vw, 2.5rem);
+  font-weight: 600;
+  color: #482510;
+  line-height: 1.15;
+}
+
+.wishlist-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.wishlist-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 999px;
+  background: #f5e9dd;
+  border: 1px solid #e8d5bf;
+  color: #482510;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.wishlist-clear-btn {
+  padding: 0.5rem 1rem;
+  border-radius: 10px;
+  border: 1px solid #633a20;
+  background: transparent;
+  color: #482510;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.wishlist-clear-btn:hover:not(:disabled) {
+  background: #e8d5bf;
+}
+
+.wishlist-clear-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wishlist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1.5rem;
+}
+
+.wishlist-grid[hidden],
+.wishlist-empty[hidden] {
+  display: none !important;
+}
+
+.wishlist-card {
+  display: flex;
+  flex-direction: column;
+  background: #fff8ef;
+  border: 1px solid #e8d5bf;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 10px 26px rgba(72, 37, 16, 0.06);
+}
+
+.wishlist-card-media {
+  display: block;
+  aspect-ratio: 4 / 3;
+  background: #f5e9dd;
+  overflow: hidden;
+}
+
+.wishlist-card-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wishlist-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 1.15rem 1.25rem 1.25rem;
+}
+
+.wishlist-card-meta {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #633a20;
+}
+
+.wishlist-card-name {
+  margin: 0.35rem 0 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #482510;
+}
+
+.wishlist-card-name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.wishlist-card-name a:hover {
+  text-decoration: underline;
+}
+
+.wishlist-card-notes {
+  margin: 0.5rem 0 1rem;
+  font-size: 0.9rem;
+  color: #633a20;
+  line-height: 1.45;
+  flex: 1;
+}
+
+.wishlist-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.wishlist-card-price {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #482510;
+}
+
+.wishlist-card-stock {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+}
+
+.wishlist-card-stock.is-available {
+  background: rgba(217, 172, 84, 0.24);
+  color: #482510;
+}
+
+.wishlist-card-stock.is-unavailable {
+  background: #f5e9dd;
+  color: #633a20;
+}
+
+.wishlist-card-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.6rem;
+}
+
+.wishlist-move-btn {
+  padding: 0.65rem 1rem;
+  border: none;
+  border-radius: 10px;
+  background: #482510;
+  color: #fff8ef;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.wishlist-move-btn:hover:not(:disabled) {
+  background: #633a20;
+}
+
+.wishlist-move-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wishlist-remove-btn {
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #e8d5bf;
+  border-radius: 10px;
+  background: #f5e9dd;
+  color: #482510;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.wishlist-remove-btn:hover {
+  background: #e8d5bf;
+}
+
+.wishlist-empty {
+  text-align: center;
+  padding: 3.5rem 1.5rem;
+  background: #fff8ef;
+  border: 1px solid #e8d5bf;
+  border-radius: 18px;
+}
+
+.wishlist-empty-title {
+  margin: 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 1.55rem;
+  color: #482510;
+}
+
+.wishlist-empty-copy {
+  margin: 0.65rem auto 1.5rem;
+  max-width: 44ch;
+  color: #633a20;
+  font-size: 0.95rem;
+}
+
+.wishlist-empty-cta {
+  display: inline-block;
+  padding: 0.75rem 1.5rem;
+  border-radius: 10px;
+  background: #d9ac54;
+  color: #482510;
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: filter 0.2s ease;
+}
+
+.wishlist-empty-cta:hover {
+  filter: brightness(0.95);
+}
