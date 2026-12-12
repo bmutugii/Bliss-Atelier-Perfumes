@@ -1,0 +1,189 @@
+package web
+
+templ AccountPage() {
+	<main class="account-page">
+		<div class="account-shell">
+			<section class="account-hero">
+				<div>
+					<p class="account-eyebrow">Client Sanctuary</p>
+					<h1 class="account-title">My Account</h1>
+					<p id="accountSubtitle" class="account-subtitle">
+						Manage your profile, track Atelier orders, save delivery addresses, and curate scent preferences.
+					</p>
+				</div>
+				<div class="account-hero-actions">
+					<a id="accountSignInBtn" href="/api/auth/google?return_url=/account" class="account-primary-btn">
+						Sign in with Google
+					</a>
+					<a href="/wishlist" class="account-secondary-btn">Wishlist</a>
+					<a href="/#collection" class="account-secondary-btn">Collection</a>
+				</div>
+			</section>
+			<div class="account-tabs" role="tablist" aria-label="Account sections">
+				<button type="button" role="tab" class="account-tab is-active" data-account-tab="profile" aria-selected="true" aria-controls="panel-profile">
+					Profile
+				</button>
+				<button type="button" role="tab" class="account-tab" data-account-tab="orders" aria-selected="false" aria-controls="panel-orders">
+					Order History
+				</button>
+				<button type="button" role="tab" class="account-tab" data-account-tab="addresses" aria-selected="false" aria-controls="panel-addresses">
+					Delivery Addresses
+				</button>
+				<button type="button" role="tab" class="account-tab" data-account-tab="preferences" aria-selected="false" aria-controls="panel-preferences">
+					Preferences
+				</button>
+			</div>
+			<section id="panel-profile" class="account-panel" role="tabpanel">
+				<div id="accountGuestCallout" class="account-callout">
+					<h2>Sign in to sync your Atelier profile</h2>
+					<p>
+						Sign in with Google to edit your profile, view past orders, and manage active sessions. Saved addresses and preferences on this device remain available either way.
+					</p>
+				</div>
+				<div id="accountProfileCard" class="account-card" hidden>
+					<div class="account-profile-head">
+						<img id="accountAvatar" class="account-avatar" width="64" height="64" alt="" hidden/>
+						<div>
+							<h2 id="accountDisplayName" class="account-card-title">Shopper</h2>
+							<p id="accountEmail" class="account-card-meta"></p>
+							<p id="accountMeta" class="account-card-meta"></p>
+						</div>
+					</div>
+					<form id="profileForm" class="account-form">
+						<label class="account-field">
+							<span>Display Name</span>
+							<input id="profileNameInput" name="name" type="text" maxlength="120" required/>
+						</label>
+						<div class="account-form-actions">
+							<button type="submit" class="account-primary-btn">Save Profile</button>
+							<span id="profileStatus" class="account-status" role="status"></span>
+						</div>
+					</form>
+					<div class="account-security-row">
+						<button id="accountRevokeAllBtn" type="button" class="account-secondary-btn">
+							Sign out all devices
+						</button>
+						<button id="accountLogoutBtn" type="button" class="account-secondary-btn">
+							Sign out
+						</button>
+					</div>
+				</div>
+			</section>
+			<section id="panel-orders" class="account-panel" role="tabpanel" hidden>
+				<div class="account-card">
+					<div class="account-section-head">
+						<div>
+							<h2 class="account-card-title">Order History</h2>
+							<p class="account-card-meta">Verified orders placed under your account.</p>
+						</div>
+						<button id="refreshOrdersBtn" type="button" class="account-secondary-btn">Refresh</button>
+					</div>
+					<div id="activeOrderBanner" class="account-callout" hidden>
+						<p>You have an in-progress order on this device.</p>
+						<a id="activeOrderLink" href="/checkout" class="account-primary-btn">Open Active Order</a>
+					</div>
+					<p id="accountOrdersStatus" class="account-status" role="status"></p>
+					<div id="accountOrdersList" class="account-orders-list"></div>
+					<div id="accountOrdersEmpty" class="account-empty" hidden>
+						<h3>No orders found yet</h3>
+						<p>Orders placed while signed in will appear here with payment and fulfillment updates.</p>
+						<a href="/#collection" class="account-primary-btn">Explore Fragrances</a>
+					</div>
+				</div>
+			</section>
+			<section id="panel-addresses" class="account-panel" role="tabpanel" hidden>
+				<div class="account-two-col">
+					<div class="account-card">
+						<h2 class="account-card-title">Saved Delivery Addresses</h2>
+						<p class="account-card-meta">Select a default destination for faster checkout.</p>
+						<div id="addressList" class="account-address-list"></div>
+						<div id="addressEmpty" class="account-empty" hidden>
+							<p>No saved addresses yet. Add your preferred Mombasa or Kenya delivery location.</p>
+						</div>
+					</div>
+					<div class="account-card">
+						<h2 class="account-card-title">Add Delivery Address</h2>
+						<form id="addressForm" class="account-form">
+							<label class="account-field">
+								<span>Label (e.g. Home, Office)</span>
+								<input id="addrLabel" name="label" type="text" maxlength="40" required placeholder="Home"/>
+							</label>
+							<label class="account-field">
+								<span>Recipient Name</span>
+								<input id="addrRecipient" name="recipient" type="text" maxlength="100" required placeholder="Amina Hassan"/>
+							</label>
+							<label class="account-field">
+								<span>Phone Number</span>
+								<input id="addrPhone" name="phone" type="tel" maxlength="20" required placeholder="0712345678"/>
+							</label>
+							<label class="account-field">
+								<span>Area / Estate</span>
+								<input id="addrArea" name="area" type="text" maxlength="120" required placeholder="Nyali, Links Road"/>
+							</label>
+							<label class="account-field">
+								<span>Delivery Notes (Optional)</span>
+								<textarea id="addrNotes" name="notes" rows="2" maxlength="240" placeholder="Gate code or landmark"></textarea>
+							</label>
+							<label class="account-checkbox">
+								<input id="addrDefault" name="isDefault" type="checkbox"/>
+								<span>Set as default delivery address</span>
+							</label>
+							<div class="account-form-actions">
+								<button type="submit" class="account-primary-btn">Save Address</button>
+								<span id="addressStatus" class="account-status" role="status"></span>
+							</div>
+						</form>
+					</div>
+				</div>
+			</section>
+			<section id="panel-preferences" class="account-panel" role="tabpanel" hidden>
+				<div class="account-card">
+					<h2 class="account-card-title">Scent &amp; Delivery Preferences</h2>
+					<p class="account-card-meta">Tailor your Bliss Atelier recommendations and delivery defaults.</p>
+					<form id="preferencesForm" class="account-form">
+						<fieldset class="account-fieldset">
+							<legend>Preferred Fragrance Families</legend>
+							<div class="account-chip-grid">
+								<label class="account-chip">
+									<input type="checkbox" name="notes" value="Woody"/>
+									<span>Woody</span>
+								</label>
+								<label class="account-chip">
+									<input type="checkbox" name="notes" value="Floral"/>
+									<span>Floral</span>
+								</label>
+								<label class="account-chip">
+									<input type="checkbox" name="notes" value="Oriental"/>
+									<span>Oriental</span>
+								</label>
+								<label class="account-chip">
+									<input type="checkbox" name="notes" value="Fresh"/>
+									<span>Fresh</span>
+								</label>
+								<label class="account-chip">
+									<input type="checkbox" name="notes" value="Gourmand"/>
+									<span>Gourmand</span>
+								</label>
+							</div>
+						</fieldset>
+						<label class="account-field">
+							<span>Preferred Fulfillment</span>
+							<select id="prefDeliveryOption" name="deliveryOption">
+								<option value="delivery">Courier Delivery</option>
+								<option value="pickup">Mombasa Atelier Pickup</option>
+							</select>
+						</label>
+						<label class="account-checkbox">
+							<input id="prefUpdates" name="updatesOptIn" type="checkbox"/>
+							<span>Receive restock alerts and new batch releases</span>
+						</label>
+						<div class="account-form-actions">
+							<button type="submit" class="account-primary-btn">Save Preferences</button>
+							<span id="preferencesStatus" class="account-status" role="status"></span>
+						</div>
+					</form>
+				</div>
+			</section>
+		</div>
+	</main>
+}
