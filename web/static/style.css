@@ -1574,6 +1574,58 @@ label {
 }
 
 #pwaInstallButton[hidden],
-.pwa-ios-banner[hidden] {
+.pwa-ios-banner[hidden],
+.collection-pagination[hidden] {
   display: none !important;
+}
+
+.collection-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 2rem;
+}
+
+.collection-pagination-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.collection-pagination-btn {
+  min-width: 2.35rem;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid #514636;
+  border-radius: 999px;
+  background: #211c16;
+  color: #dec9a8;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.collection-pagination-btn:hover:not(:disabled) {
+  background: #332b22;
+  border-color: #8c7b64;
+}
+
+.collection-pagination-btn[aria-current="page"] {
+  background: #d8c4a1;
+  border-color: #d8c4a1;
+  color: #17130f;
+}
+
+.collection-pagination-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.collection-pagination-status {
+  color: #c8bba7;
+  font-size: 0.85rem;
+  margin-left: 0.5rem;
 }

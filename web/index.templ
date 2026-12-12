@@ -58,6 +58,7 @@ templ IndexPage(products []catalog.Product) {
 					@ProductCard(p)
 				}
 			</section>
+			<nav id="collectionPagination" class="collection-pagination" aria-label="Collection pagination" hidden></nav>
 		</section>
 	</main>
 	@ProductModal()
@@ -95,7 +96,7 @@ templ ProductCard(p catalog.Product) {
 			<div class="flex items-start justify-between gap-3">
 				<div>
 					<div class="collection-card-category">{ gender } &bull; <a href={ templ.URL("/categories/" + p.CategorySlug) }>{ p.Category }</a></div>
-			<h3 class="collection-card-name"><a href={ templ.URL("/products/" + p.Slug) }>{ p.Name }</a></h3>
+					<h3 class="collection-card-name"><a href={ templ.URL("/products/" + p.Slug) }>{ p.Name }</a></h3>
 					<p class="collection-card-notes">{ p.Size } &bull; { p.Notes }</p>
 					<p class="stock-badge">
 						if !p.Available {
