@@ -243,6 +243,23 @@ func TestWebHandler_WishlistRoute(t *testing.T) {
 	}
 }
 
+func TestWebHandler_DashboardLinksHiddenByDefault(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `href="/dashboard" data-staff-only hidden`) {
+		t.Fatalf("expected nav dashboard link to be hidden with data-staff-only")
+	}
+	if !strings.Contains(body, `class="account-dashboard" href="/dashboard" data-staff-only hidden`) {
+		t.Fatalf("expected account dropdown dashboard link to be hidden with data-staff-only")
+	}
+}
+
 func TestWebHandler_AccountRoute(t *testing.T) {
 	h := Handler(&mockCatalog{})
 	for _, path := range []string{"/account", "/account.html"} {
