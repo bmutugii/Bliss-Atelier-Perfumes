@@ -445,3 +445,96 @@ document.querySelectorAll("[data-open-cart]").forEach((btn) => {
     if (e.key === "Escape" && !modal.hidden) closeModal();
   });
 })();
+
+const WISHLIST_STORAGE_KEY = "bliss_wishlist";
+
+function loadWishlist() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WISHLIST_STORAGE_KEY) || "[]");
+    if (!Array.isArray(saved)) return [];
+    const seen = new Set();
+    return saved.filter((id) => {
+      if (typeof id !== "string" || !/^p[0-9]+$/.test(id) || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  } catch {
+    return [];
+  }
+}
+
+function saveWishlist(list) {
+  localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(list));
+}
+
+let wishlist = loadWishlist();
+
+function getWishlist() {
+  return wishlist.slice();
+}
+
+function isWishlisted(id) {
+  return wishlist.includes(id);
+}
+
+function wishlistCount() {
+  return wishlist.length;
+}
+
+function toggleWishlist(id) {
+  if (typeof id !== "string" || !/^p[0-9]+$/.test(id)) return false;
+  if (wishlist.includes(id)) {
+    wishlist = wishlist.filter((item) => item !== id);
+  } else {
+    wishlist = [...wishlist, id];
+  }
+  saveWishlist(wishlist);
+  document.dispatchEvent(new Event("wishlistUpdated"));
+  return wishlist.includes(id);
+}
+
+function removeFromWishlist(id) {
+  if (!wishlist.includes(id)) return;
+  wishlist = wishlist.filter((item) => item !== id);
+  saveWishlist(wishlist);
+  document.dispatchEvent(new Event("wishlistUpdated"));
+}
+
+function clearWishlist() {
+  wishlist = [];
+  saveWishlist(wishlist);
+  document.dispatchEvent(new Event("wishlistUpdated"));
+}
+
+function updateWishlistBadges() {
+  const count = wishlistCount();
+  document.querySelectorAll("[data-wishlist-count]").forEach((el) => {
+    el.textContent = String(count);
+  });
+}
+
+function syncWishlistButtons() {
+  document.querySelectorAll("[data-wishlist-toggle]").forEach((btn) => {
+    const id = btn.dataset.wishlistToggle || "";
+    const active = isWishlisted(id);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+    btn.classList.toggle("is-wishlisted", active);
+  });
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest?.("[data-wishlist-toggle]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = btn.dataset.wishlistToggle;
+  if (id) toggleWishlist(id);
+});
+
+document.addEventListener("wishlistUpdated", () => {
+  updateWishlistBadges();
+  syncWishlistButtons();
+});
+document.addEventListener("catalogUpdated", syncWishlistButtons);
+updateWishlistBadges();
+syncWishlistButtons();
