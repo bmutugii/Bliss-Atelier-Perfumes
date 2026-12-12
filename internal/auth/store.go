@@ -110,6 +110,24 @@ func (s *PGStore) GetUserByID(ctx context.Context, id string) (*User, error) {
 	return &u, nil
 }
 
+func (s *PGStore) UpdateUserName(ctx context.Context, userID string, name string) (*User, error) {
+	query := `UPDATE public.app_user
+		SET name = $2, updated_at = now()
+		WHERE id = $1
+		RETURNING id, google_sub, email, name, picture_url, role, is_active, can_manage_inventory, created_at, updated_at`
+	var u User
+	err := s.pool.QueryRow(ctx, query, userID, name).Scan(
+		&u.ID, &u.GoogleSub, &u.Email, &u.Name, &u.PictureURL, &u.Role, &u.IsActive, &u.CanManageInventory, &u.CreatedAt, &u.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to update user name: %w", err)
+	}
+	return &u, nil
+}
+
 // GetUserByEmail finds a user by their registered email.
 func (s *PGStore) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	query := `SELECT id, google_sub, email, name, picture_url, role, is_active, can_manage_inventory, created_at, updated_at FROM public.app_user WHERE lower(email) = lower($1) LIMIT 1`

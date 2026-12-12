@@ -242,3 +242,28 @@ func TestWebHandler_WishlistRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestWebHandler_AccountRoute(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	for _, path := range []string{"/account", "/account.html"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{
+			`/static/account.js`,
+			`href="/account"`,
+			`id="panel-profile"`,
+			`id="panel-orders"`,
+			`id="panel-addresses"`,
+			`id="panel-preferences"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s: expected %q in rendered HTML", path, want)
+			}
+		}
+	}
+}
