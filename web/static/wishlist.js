@@ -3,7 +3,12 @@ function moveToCart(id) {
   if (!product || !catalogFresh() || !product.available) {
     return false;
   }
+  const prevQty = typeof cart === "object" && cart ? cart[id] || 0 : 0;
   addToCart(id);
+  const nextQty = typeof cart === "object" && cart ? cart[id] || 0 : 0;
+  if (nextQty <= prevQty) {
+    return false;
+  }
   removeFromWishlist(id);
   if (typeof updateCartBadges === "function") {
     updateCartBadges();
@@ -125,8 +130,8 @@ if (typeof document !== "undefined") {
     renderWishlist();
   });
 
-  if (typeof window !== "undefined") {
-    window.addEventListener("wishlistUpdated", renderWishlist);
-    window.addEventListener("catalogUpdated", renderWishlist);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("wishlistUpdated", renderWishlist);
+    document.addEventListener("catalogUpdated", renderWishlist);
   }
 }
