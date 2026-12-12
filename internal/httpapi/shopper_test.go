@@ -143,4 +143,24 @@ func TestAccountOrdersAndProfileAPI(t *testing.T) {
 	if !strings.Contains(profRec.Body.String(), `"Amina Updated"`) {
 		t.Fatalf("expected updated name in response, got %s", profRec.Body.String())
 	}
+
+	unicode120 := strings.Repeat("é", 120)
+	uniReq := httptest.NewRequest(http.MethodPatch, "/api/account/profile", strings.NewReader(`{"name":"`+unicode120+`"}`))
+	uniReq.AddCookie(cookie)
+	uniReq.Header.Set("X-CSRF-Token", csrf)
+	uniRec := httptest.NewRecorder()
+	api.server.Handler.ServeHTTP(uniRec, uniReq)
+	if uniRec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/account/profile 120 runes: got %d want 200: %s", uniRec.Code, uniRec.Body.String())
+	}
+
+	unicode121 := strings.Repeat("é", 121)
+	tooLongReq := httptest.NewRequest(http.MethodPatch, "/api/account/profile", strings.NewReader(`{"name":"`+unicode121+`"}`))
+	tooLongReq.AddCookie(cookie)
+	tooLongReq.Header.Set("X-CSRF-Token", csrf)
+	tooLongRec := httptest.NewRecorder()
+	api.server.Handler.ServeHTTP(tooLongRec, tooLongReq)
+	if tooLongRec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH /api/account/profile 121 runes: got %d want 400: %s", tooLongRec.Code, tooLongRec.Body.String())
+	}
 }
