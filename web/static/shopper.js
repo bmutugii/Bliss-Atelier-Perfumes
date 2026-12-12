@@ -25,6 +25,14 @@
     $("shopperName").textContent = user?.name || "";
     $("shopperLogout").hidden = !user;
     if ($("shopperDeactivate")) $("shopperDeactivate").hidden = !user;
+    const isAuthorizedStaff = Boolean(
+      user &&
+      (user.role === "owner" || user.role === "employee") &&
+      user.is_active !== false,
+    );
+    document.querySelectorAll("[data-staff-only]").forEach((el) => {
+      el.hidden = !isAuthorizedStaff;
+    });
     const image = $("shopperAvatar");
     image.hidden = true;
     if (user?.picture_url) {
