@@ -1110,6 +1110,59 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 		mux.HandleFunc("GET /orders/{id}/attempts", handleGetAttempts)
 		mux.HandleFunc("GET /api/orders/{id}/attempts", handleGetAttempts)
 
+		handleCustomerOrders := func(w http.ResponseWriter, r *http.Request) {
+			if a.draining.Load() {
+				respond(w, 503, map[string]string{"error": "service draining"})
+				return
+			}
+			user, _, err := AuthenticateRequest(r.Context(), r, authService, proxyChecker)
+			if err != nil || user == nil {
+				respond(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+				return
+			}
+			lister, ok := orderStore.(interface {
+				ListCustomerOrders(context.Context, string, int) ([]orders.Order, error)
+			})
+			if !ok {
+				respond(w, http.StatusOK, map[string]any{"orders": []PublicOrder{}})
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			list, err := lister.ListCustomerOrders(ctx, user.ID, 50)
+			if err != nil {
+				respond(w, http.StatusInternalServerError, map[string]string{"error": "failed to load orders"})
+				return
+			}
+			pubOrders := make([]PublicOrder, 0, len(list))
+			for _, ord := range list {
+				items := make([]PublicOrderItem, 0, len(ord.Items))
+				for _, it := range ord.Items {
+					items = append(items, PublicOrderItem{
+						ProductID:    it.ProductID,
+						ProductName:  it.ProductName,
+						ProductSize:  it.ProductSize,
+						UnitPriceKes: it.UnitPriceKes,
+						Quantity:     it.Quantity,
+						SubtotalKes:  it.SubtotalKes,
+					})
+				}
+				pubOrders = append(pubOrders, PublicOrder{
+					ID:                ord.ID,
+					PaymentStatus:     ord.PaymentStatus,
+					FulfillmentStatus: ord.FulfillmentStatus,
+					PaymentMethod:     ord.PaymentMethod,
+					DeliveryOption:    ord.DeliveryOption,
+					TotalKes:          ord.TotalKes,
+					CreatedAt:         ord.CreatedAt,
+					Items:             items,
+				})
+			}
+			respond(w, http.StatusOK, map[string]any{"orders": pubOrders})
+		}
+		mux.HandleFunc("GET /account/orders", handleCustomerOrders)
+		mux.HandleFunc("GET /api/account/orders", handleCustomerOrders)
+
 		ncbaHandler, mpesaHandler := newPaymentCallbackHandlers(orderStore, ncbaConfig, secConfig.MpesaCallbackSecret, timeout)
 		mux.HandleFunc("POST /api/payments/ncba/ipn", ncbaHandler)
 		mux.HandleFunc("POST /payments/ncba/ipn", ncbaHandler)

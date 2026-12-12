@@ -1142,6 +1142,68 @@ func (s *Store) GetPaymentStatus(ctx context.Context, orderID string) (*PaymentS
 }
 
 // ListRecent returns recent orders up to limit for operational and dashboard synchronization.
+func (s *Store) scanOrdersWithItems(ctx context.Context, rows pgx.Rows) ([]Order, error) {
+	var orderList []Order
+	for rows.Next() {
+		var o Order
+		var notes *string
+		var fulfillmentStatus string
+		if err := rows.Scan(&o.ID, &o.Channel, &o.CreatedAt, &o.UpdatedAt, &o.CustomerName, &o.CustomerPhone,
+			&o.DeliveryLocation, &o.DeliveryOption, &notes, &o.PaymentMethod, &o.PaymentStatus,
+			&fulfillmentStatus, &o.TotalKes); err != nil {
+			return nil, fmt.Errorf("failed to scan order: %w", err)
+		}
+		if notes != nil {
+			o.Notes = *notes
+		}
+		o.FulfillmentStatus = fulfillmentStatus
+		orderList = append(orderList, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("orders cursor error: %w", err)
+	}
+
+	if len(orderList) == 0 {
+		return []Order{}, nil
+	}
+
+	orderIDs := make([]string, len(orderList))
+	for i, o := range orderList {
+		orderIDs[i] = o.ID
+	}
+
+	itemRows, err := s.Pool.Query(ctx, `SELECT id, order_id, product_id, product_name, product_size, unit_price_kes, quantity, subtotal_kes, created_at
+		FROM public.order_item
+		WHERE order_id = ANY($1)
+		ORDER BY created_at ASC`, orderIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query items for orders: %w", err)
+	}
+	defer itemRows.Close()
+
+	itemsByOrderID := make(map[string][]OrderItem, len(orderList))
+	for itemRows.Next() {
+		var it OrderItem
+		if err := itemRows.Scan(&it.ID, &it.OrderID, &it.ProductID, &it.ProductName, &it.ProductSize, &it.UnitPriceKes, &it.Quantity, &it.SubtotalKes, &it.CreatedAt); err != nil {
+			return nil, fmt.Errorf("failed to scan item for order: %w", err)
+		}
+		it.Name = it.ProductName
+		itemsByOrderID[it.OrderID] = append(itemsByOrderID[it.OrderID], it)
+	}
+	if err := itemRows.Err(); err != nil {
+		return nil, fmt.Errorf("order items cursor error: %w", err)
+	}
+
+	for i := range orderList {
+		orderList[i].Items = itemsByOrderID[orderList[i].ID]
+		if orderList[i].Items == nil {
+			orderList[i].Items = []OrderItem{}
+		}
+	}
+
+	return orderList, nil
+}
+
 func (s *Store) ListRecent(ctx context.Context, limit int) ([]Order, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -1156,67 +1218,26 @@ func (s *Store) ListRecent(ctx context.Context, limit int) ([]Order, error) {
 		return nil, fmt.Errorf("failed to query recent orders: %w", err)
 	}
 	defer rows.Close()
+	return s.scanOrdersWithItems(ctx, rows)
+}
 
-	var orderList []Order
-	for rows.Next() {
-		var o Order
-		var notes *string
-		var fulfillmentStatus string
-		if err := rows.Scan(&o.ID, &o.Channel, &o.CreatedAt, &o.UpdatedAt, &o.CustomerName, &o.CustomerPhone,
-			&o.DeliveryLocation, &o.DeliveryOption, &notes, &o.PaymentMethod, &o.PaymentStatus,
-			&fulfillmentStatus, &o.TotalKes); err != nil {
-			return nil, fmt.Errorf("failed to scan recent order: %w", err)
-		}
-		if notes != nil {
-			o.Notes = *notes
-		}
-		o.FulfillmentStatus = fulfillmentStatus
-		orderList = append(orderList, o)
+func (s *Store) ListCustomerOrders(ctx context.Context, userID string, limit int) ([]Order, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("recent orders cursor error: %w", err)
-	}
-
-	if len(orderList) == 0 {
-		return []Order{}, nil
-	}
-
-	// Fetch items for these orders
-	orderIDs := make([]string, len(orderList))
-	for i, o := range orderList {
-		orderIDs[i] = o.ID
-	}
-
-	itemRows, err := s.Pool.Query(ctx, `SELECT id, order_id, product_id, product_name, product_size, unit_price_kes, quantity, subtotal_kes, created_at
-		FROM public.order_item
-		WHERE order_id = ANY($1)
-		ORDER BY created_at ASC`, orderIDs)
+	rows, err := s.Pool.Query(ctx, `SELECT o.id, o.channel, o."createdAt", o."updatedAt", o."customerName", o."customerPhone",
+		o."deliveryLocation", o."deliveryOption", o.notes, o."paymentMethod", o."paymentStatus", f.status, o."totalKes"
+		FROM public."Order" o
+		JOIN public.order_fulfillment f ON f.order_id = o.id
+		JOIN public.guest_order_access goa ON goa.order_id = o.id
+		WHERE goa.user_id = $1
+		ORDER BY o."createdAt" DESC
+		LIMIT $2`, userID, limit)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query items for recent orders: %w", err)
+		return nil, fmt.Errorf("failed to query customer orders: %w", err)
 	}
-	defer itemRows.Close()
-
-	itemsByOrderID := make(map[string][]OrderItem, len(orderList))
-	for itemRows.Next() {
-		var it OrderItem
-		if err := itemRows.Scan(&it.ID, &it.OrderID, &it.ProductID, &it.ProductName, &it.ProductSize, &it.UnitPriceKes, &it.Quantity, &it.SubtotalKes, &it.CreatedAt); err != nil {
-			return nil, fmt.Errorf("failed to scan item for recent order: %w", err)
-		}
-		it.Name = it.ProductName
-		itemsByOrderID[it.OrderID] = append(itemsByOrderID[it.OrderID], it)
-	}
-	if err := itemRows.Err(); err != nil {
-		return nil, fmt.Errorf("recent order items cursor error: %w", err)
-	}
-
-	for i := range orderList {
-		orderList[i].Items = itemsByOrderID[orderList[i].ID]
-		if orderList[i].Items == nil {
-			orderList[i].Items = []OrderItem{}
-		}
-	}
-
-	return orderList, nil
+	defer rows.Close()
+	return s.scanOrdersWithItems(ctx, rows)
 }
 
 // ValidateGuestAccess checks whether the supplied guest token authorizes access to orderID.

@@ -516,3 +516,69 @@ test("wishlist persistence, toggle, and moveToCart honor catalog freshness", () 
   vm.runInContext('toggleWishlist("p1")', staleCtx);
   assert.strictEqual(vm.runInContext('moveToCart("p1")', staleCtx), false);
 });
+
+test("account.js manages scoped delivery addresses and preferences cleanly", () => {
+  const accountCode = fs.readFileSync(__dirname + "/static/account.js", "utf8");
+  const storage = {};
+  const ctx = vm.createContext({
+    document: {
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+    window: {
+      addEventListener: () => {},
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => {
+        storage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete storage[k];
+      },
+    },
+    console,
+  });
+
+  assert.doesNotThrow(() => vm.runInContext(accountCode, ctx));
+
+  assert.strictEqual(vm.runInContext('getAccountStorageScope(null)', ctx), "guest");
+  assert.strictEqual(vm.runInContext('getAccountStorageScope({ id: "usr_1" })', ctx), "usr_1");
+
+  vm.runInContext(
+    'saveAddress({ id: "a1", label: "Home", recipient: "Amina", phone: "0712345678", area: "Nyali" }, "usr_1")',
+    ctx,
+  );
+  vm.runInContext(
+    'saveAddress({ id: "a2", label: "Office", recipient: "Amina", phone: "0712345678", area: "CBD", isDefault: true }, "usr_1")',
+    ctx,
+  );
+  const addrs = vm.runInContext('loadSavedAddresses("usr_1")', ctx);
+  assert.strictEqual(addrs.length, 2);
+  assert.strictEqual(addrs[0].id, "a2");
+  assert.strictEqual(addrs[0].isDefault, true);
+  assert.strictEqual(addrs[1].isDefault, false);
+
+  vm.runInContext('setDefaultAddress("a1", "usr_1")', ctx);
+  const afterDefault = vm.runInContext('loadSavedAddresses("usr_1")', ctx);
+  assert.strictEqual(afterDefault.find((a) => a.id === "a1").isDefault, true);
+  assert.strictEqual(afterDefault.find((a) => a.id === "a2").isDefault, false);
+
+  vm.runInContext('deleteAddress("a1", "usr_1")', ctx);
+  const afterDelete = vm.runInContext('loadSavedAddresses("usr_1")', ctx);
+  assert.strictEqual(afterDelete.length, 1);
+  assert.strictEqual(afterDelete[0].id, "a2");
+  assert.strictEqual(afterDelete[0].isDefault, true);
+
+  vm.runInContext(
+    'saveAccountPreferences({ notes: ["Woody", "Oriental"], deliveryOption: "pickup", updatesOptIn: true }, "usr_1")',
+    ctx,
+  );
+  const prefs = vm.runInContext('loadAccountPreferences("usr_1")', ctx);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(prefs)), {
+    notes: ["Woody", "Oriental"],
+    deliveryOption: "pickup",
+    updatesOptIn: true,
+  });
+});
