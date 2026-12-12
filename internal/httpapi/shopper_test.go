@@ -20,6 +20,24 @@ type shopperOrderStore struct {
 func (s *shopperOrderStore) CustomerOwnsOrder(_ context.Context, id, user string) (bool, error) {
 	return id == "owned" && user == s.owner, nil
 }
+func (s *shopperOrderStore) ListCustomerOrders(_ context.Context, user string, _ int) ([]orders.Order, error) {
+	if user != s.owner {
+		return []orders.Order{}, nil
+	}
+	return []orders.Order{
+		{
+			ID:                "owned",
+			PaymentStatus:     orders.PaymentPaid,
+			FulfillmentStatus: orders.FulfillmentFulfilled,
+			PaymentMethod:     "mpesa",
+			DeliveryOption:    "delivery",
+			TotalKes:          2500,
+			Items: []orders.OrderItem{
+				{ProductID: "p1", ProductName: "Arabian Wood", ProductSize: "30 ml", UnitPriceKes: 2500, Quantity: 1, SubtotalKes: 2500},
+			},
+		},
+	}, nil
+}
 func (s *shopperOrderStore) SwitchToPickup(_ context.Context, id string) error {
 	s.switched = true
 	return nil
@@ -76,5 +94,53 @@ func TestShopperSessionOwnershipAndCSRF(t *testing.T) {
 	api.server.Handler.ServeHTTP(recorder, req)
 	if recorder.Code != 401 {
 		t.Fatal("revoked session retained customer order access")
+	}
+}
+
+func TestAccountOrdersAndProfileAPI(t *testing.T) {
+	service, users, cookie, csrf := staffFixture(t, auth.RoleCustomer)
+	var owner string
+	for id := range users.users {
+		owner = id
+	}
+	store := &shopperOrderStore{owner: owner, mockOrderService: &mockOrderService{}}
+	api := New("127.0.0.1:0", time.Second, nil, store, service)
+
+	unauthOrders := httptest.NewRequest(http.MethodGet, "/api/account/orders", nil)
+	unauthRec := httptest.NewRecorder()
+	api.server.Handler.ServeHTTP(unauthRec, unauthOrders)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /api/account/orders: got %d want 401", unauthRec.Code)
+	}
+
+	ordersReq := httptest.NewRequest(http.MethodGet, "/api/account/orders", nil)
+	ordersReq.AddCookie(cookie)
+	ordersRec := httptest.NewRecorder()
+	api.server.Handler.ServeHTTP(ordersRec, ordersReq)
+	if ordersRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/account/orders: got %d want 200: %s", ordersRec.Code, ordersRec.Body.String())
+	}
+	if !strings.Contains(ordersRec.Body.String(), `"Arabian Wood"`) {
+		t.Fatalf("expected customer order item in response, got %s", ordersRec.Body.String())
+	}
+
+	noCSRF := httptest.NewRequest(http.MethodPatch, "/api/account/profile", strings.NewReader(`{"name":"Amina Updated"}`))
+	noCSRF.AddCookie(cookie)
+	noCSRFRec := httptest.NewRecorder()
+	api.server.Handler.ServeHTTP(noCSRFRec, noCSRF)
+	if noCSRFRec.Code != http.StatusForbidden {
+		t.Fatalf("PATCH /api/account/profile without CSRF: got %d want 403", noCSRFRec.Code)
+	}
+
+	profReq := httptest.NewRequest(http.MethodPatch, "/api/account/profile", strings.NewReader(`{"name":"Amina Updated"}`))
+	profReq.AddCookie(cookie)
+	profReq.Header.Set("X-CSRF-Token", csrf)
+	profRec := httptest.NewRecorder()
+	api.server.Handler.ServeHTTP(profRec, profReq)
+	if profRec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/account/profile: got %d want 200: %s", profRec.Code, profRec.Body.String())
+	}
+	if !strings.Contains(profRec.Body.String(), `"Amina Updated"`) {
+		t.Fatalf("expected updated name in response, got %s", profRec.Body.String())
 	}
 }
