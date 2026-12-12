@@ -433,6 +433,36 @@ func registerAuthRoutes(mux *http.ServeMux, authService *auth.Service, checker *
 	}
 	mux.HandleFunc("POST /auth/deactivate", handleDeactivate)
 	mux.HandleFunc("POST /api/auth/deactivate", handleDeactivate)
+
+	handleUpdateProfile := func(w http.ResponseWriter, r *http.Request) {
+		user, ses, err := AuthenticateRequest(r.Context(), r, authService, checker)
+		if err != nil {
+			http.Error(w, `{"error":"unauthenticated"}`, http.StatusUnauthorized)
+			return
+		}
+		if !RequireCSRF(r, ses) {
+			http.Error(w, `{"error":"invalid csrf token"}`, http.StatusForbidden)
+			return
+		}
+		var payload struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, `{"error":"invalid request body"}`, http.StatusBadRequest)
+			return
+		}
+		updated, err := authService.UpdateProfileName(r.Context(), user.ID, payload.Name, ses.TokenHash)
+		if err != nil {
+			http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"user": updated,
+		})
+	}
+	mux.HandleFunc("PATCH /account/profile", handleUpdateProfile)
+	mux.HandleFunc("PATCH /api/account/profile", handleUpdateProfile)
 }
 
 const deactivatedHTMLNotice = `<!DOCTYPE html>
