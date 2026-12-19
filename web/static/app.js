@@ -128,12 +128,12 @@ function renderProducts() {
       const eSize = escapeHTML(p.size);
       const eNotes = escapeHTML(p.notes);
       const eThumb = escapeHTML(thumb);
-      const canBuy = catalogFresh() && p.available;
+      const canBuy = catalogFresh();
       const btnText = !catalogFresh()
         ? "Prices unavailable"
         : p.available
           ? "Add to cart"
-          : "Currently unavailable";
+          : "Add to cart · Notify";
       return `
     <div class="collection-card flex flex-col">
       <button type="button" class="product-card-img" data-open-product="${p.id}" aria-label="View details for ${eName}">
@@ -378,7 +378,7 @@ function openProductModal(id, opener = null) {
   _modalImages = p.images || [];
   _modalImageIdx = 0;
 
-  const canBuy = catalogFresh() && p.available;
+  const canBuy = catalogFresh();
   document.getElementById("modalBadge").textContent =
     `${p.gender ?? "Unisex"} \u2022 ${p.category}`;
   document.getElementById("modalName").textContent = p.name;
@@ -395,7 +395,7 @@ function openProductModal(id, opener = null) {
     ? "Prices unavailable"
     : p.available
       ? "Add to Cart"
-      : "Currently unavailable";
+      : "Add to Cart · Notify when restocked";
   document.getElementById("modalPrice").textContent =
     `KES ${formatKes(p.priceKes)}`;
   document.getElementById("modalMeta").textContent =

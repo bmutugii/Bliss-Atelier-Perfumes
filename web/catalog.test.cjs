@@ -517,6 +517,104 @@ test("wishlist persistence, toggle, and moveToCart honor catalog freshness", () 
   assert.strictEqual(vm.runInContext('moveToCart("p1")', staleCtx), false);
 });
 
+test("out-of-stock products can be added to cart and trigger restock notifications when available", () => {
+  const sharedCode = fs.readFileSync(__dirname + "/static/shared.js", "utf8");
+  const storage = {};
+  const dispatched = [];
+  const sentNotifications = [];
+  const doc = createMockDOM([
+    {
+      id: "p2",
+      name: "Velvet Oud",
+      category: "Oriental",
+      gender: "Unisex",
+      size: "30 ml",
+      notes: "Oud, Rose",
+      description: "Rich oud",
+      priceKes: 2500,
+      available: false,
+      stock: 0,
+      images: ["img/velvet%20oud.jpeg"],
+    },
+  ]);
+  const origGetById = doc.getElementById.bind(doc);
+  doc.getElementById = (id) => (id === "cart-toast" ? null : origGetById(id));
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    el.querySelector = () => ({ textContent: "" });
+    el.classList = { add: () => {}, remove: () => {} };
+    return el;
+  };
+  doc.body = { appendChild: () => {} };
+  doc.dispatchEvent = (evt) => {
+    dispatched.push(evt);
+  };
+
+  class MockNotification {
+    constructor(title, opts) {
+      sentNotifications.push({ title, opts });
+    }
+  }
+  MockNotification.permission = "granted";
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: {
+      location: { href: "" },
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => {
+        storage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete storage[k];
+      },
+    },
+    Notification: MockNotification,
+    setTimeout: () => {},
+    setInterval: () => {},
+    AbortSignal,
+    CustomEvent: class {
+      constructor(t, init) {
+        this.type = t;
+        this.detail = init && init.detail;
+      }
+    },
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    Date,
+    fetch: async () => ({ ok: true, json: async () => ({ products: [] }) }),
+    console,
+  });
+
+  vm.runInContext(sharedCode, ctx);
+  vm.runInContext('addToCart("p2")', ctx);
+  assert.strictEqual(vm.runInContext("cart.p2", ctx), 1);
+  assert.strictEqual(vm.runInContext("cartAvailable()", ctx), false);
+  assert.deepStrictEqual(
+    JSON.parse(storage.bliss_restock_watch || "[]"),
+    ["p2"],
+  );
+
+  vm.runInContext("PRODUCTS[0].available = true; PRODUCTS[0].stock = 5;", ctx);
+  const notified = vm.runInContext("notifyRestockedProducts()", ctx);
+  assert.strictEqual(notified.length, 1);
+  assert.strictEqual(vm.runInContext("cartAvailable()", ctx), true);
+  assert.deepStrictEqual(
+    JSON.parse(storage.bliss_restock_watch || "[]"),
+    [],
+  );
+  assert.strictEqual(sentNotifications.length, 1);
+  assert.ok(dispatched.some((e) => e.type === "restockAvailable"));
+});
+
 test("account.js manages scoped delivery addresses and preferences cleanly", () => {
   const accountCode = fs.readFileSync(__dirname + "/static/account.js", "utf8");
   const storage = {};

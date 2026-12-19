@@ -1575,7 +1575,8 @@ label {
 
 #pwaInstallButton[hidden],
 .pwa-ios-banner[hidden],
-.collection-pagination[hidden] {
+.collection-pagination[hidden],
+[data-staff-only][hidden] {
   display: none !important;
 }
 

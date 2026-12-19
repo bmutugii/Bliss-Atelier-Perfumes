@@ -115,7 +115,7 @@ templ Header() {
 			</a>
 			<nav class="site-nav" aria-label="Main navigation">
 				<a href="/#collection">Collection</a>
-				<a href="/dashboard">Dashboard</a>
+				<a href="/dashboard" data-staff-only hidden>Dashboard</a>
 			</nav>
 			<details id="accountMenu" class="account-menu">
 				<summary aria-label="Open account menu">
@@ -134,7 +134,7 @@ templ Header() {
 					</div>
                                         <button id="pwaInstallButton" type="button" hidden>Install App</button>
 					<a class="account-hub-link" href="/account">My Account</a>
-					<a class="account-dashboard" href="/dashboard">Atelier dashboard</a>
+					<a class="account-dashboard" href="/dashboard" data-staff-only hidden>Atelier dashboard</a>
 				</div>
 			</details>
 			<a href="/wishlist" class="site-wishlist" aria-label="Wishlist">
