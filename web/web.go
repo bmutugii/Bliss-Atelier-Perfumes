@@ -184,6 +184,26 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 			render(w, r, "Your order", "/static/checkout.js", CheckoutPage())
 		})
+		mux.HandleFunc(method+" /order/{id}/confirmation", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Order Confirmation", "/static/order-confirmation.js", OrderConfirmationPage())
+		})
+		mux.HandleFunc(method+" /order-confirmation", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Order Confirmation", "/static/order-confirmation.js", OrderConfirmationPage())
+		})
+		mux.HandleFunc(method+" /order/{id}/track", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Track Order", "/static/order-tracking.js", OrderTrackingPage())
+		})
+		mux.HandleFunc(method+" /track-order", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Track Order", "/static/order-tracking.js", OrderTrackingPage())
+		})
+		mux.HandleFunc(method+" /orders/track", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Track Order", "/static/order-tracking.js", OrderTrackingPage())
+		})
 	}
 	for _, path := range []string{"/admin", "/admin/orders", "/admin/counter", "/admin/exchanges", "/admin/inventory", "/admin/payments", "/admin/reports", "/admin/users", "/admin/audit-logs"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {

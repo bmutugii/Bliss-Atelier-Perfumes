@@ -712,3 +712,196 @@ test("account.js manages scoped delivery addresses and preferences cleanly", () 
     /Browser storage is unavailable/,
   );
 });
+
+test("order confirmation, tracking timeline, and 3-day dismissible sign-in prompt behave accurately", () => {
+  const confirmCode = fs.readFileSync(
+    __dirname + "/static/order-confirmation.js",
+    "utf8",
+  );
+  const trackCode = fs.readFileSync(
+    __dirname + "/static/order-tracking.js",
+    "utf8",
+  );
+  const shopperCode = fs.readFileSync(
+    __dirname + "/static/shopper.js",
+    "utf8",
+  );
+
+  const confirmCtx = vm.createContext({
+    document: { addEventListener: () => {} },
+    window: { addEventListener: () => {} },
+    URLSearchParams,
+    console,
+  });
+  vm.runInContext(confirmCode, confirmCtx);
+  assert.strictEqual(
+    vm.runInContext(
+      'resolveOrderIdFromLocation("/order/ord_42/confirmation", "", null)',
+      confirmCtx,
+    ),
+    "ord_42",
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'resolveOrderIdFromLocation("/order-confirmation", "?id=ord_99", { id: "ord_1" })',
+      confirmCtx,
+    ),
+    "ord_99",
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'extractOrderReceipt({}, { receiptNumber: "QWE12345" })',
+      confirmCtx,
+    ),
+    "QWE12345",
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'extractOrderReceipt({ latest_attempt: { providerReferenceId: "REF99" } }, {})',
+      confirmCtx,
+    ),
+    "REF99",
+  );
+  const confirmTotals = vm.runInContext(
+    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+    confirmCtx,
+  );
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(confirmTotals)), {
+    itemsSubtotal: 2500,
+    deliveryFee: 350,
+    grandTotal: 2850,
+  });
+  const courierTotals = vm.runInContext(
+    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+    confirmCtx,
+  );
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(courierTotals)), {
+    itemsSubtotal: 2500,
+    deliveryFee: 400,
+    grandTotal: 2900,
+  });
+
+  const trackCtx = vm.createContext({
+    document: { addEventListener: () => {} },
+    window: { addEventListener: () => {} },
+    URLSearchParams,
+    console,
+  });
+  vm.runInContext(trackCode, trackCtx);
+  const pickupPaidSteps = vm.runInContext(
+    'buildOrderTimeline({ delivery_option: "pickup", payment_status: "PAID", fulfillment_status: "fulfilled", created_at: "2026-12-20T10:00:00Z" }, { paymentStatus: "PAID" })',
+    trackCtx,
+  );
+  assert.strictEqual(pickupPaidSteps.length, 4);
+  assert.deepStrictEqual(
+    Array.from(pickupPaidSteps, (s) => s.state),
+    ["done", "done", "done", "done"],
+  );
+
+  const deliveryPendingSteps = vm.runInContext(
+    'buildOrderTimeline({ delivery_option: "delivery", payment_status: "PENDING", fulfillment_status: "unfulfilled", delivery_quote: { status: "pending", amount_kes: 350 } }, { paymentStatus: "PENDING" })',
+    trackCtx,
+  );
+  assert.deepStrictEqual(
+    Array.from(deliveryPendingSteps, (s) => s.state),
+    ["done", "active", "pending", "pending"],
+  );
+  assert.ok(deliveryPendingSteps[1].note.includes("KES 350"));
+  assert.strictEqual(
+    vm.runInContext(
+      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+      trackCtx,
+    ),
+    2850,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+      trackCtx,
+    ),
+    2900,
+  );
+
+  const storage = {};
+  const promptEl = { hidden: true };
+  const linkEl = { href: "" };
+  const shopperCtx = vm.createContext({
+    location: { pathname: "/", search: "" },
+    document: {
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      getElementById: (id) => {
+        if (id === "googleSignInPrompt") return promptEl;
+        if (id === "googleSignInPromptLink") return linkEl;
+        return null;
+      },
+    },
+    window: {
+      BlissConnection: { offline: false, dropped: () => {} },
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => {
+        storage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete storage[k];
+      },
+    },
+    AbortSignal,
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    fetch: async () => ({
+      ok: false,
+      status: 401,
+      headers: { get: () => "" },
+      json: async () => ({ error: "unauthenticated" }),
+    }),
+    crypto: { randomUUID: () => "uuid-1" },
+    Date,
+    console,
+  });
+  vm.runInContext(shopperCode, shopperCtx);
+  const now = 1_700_000_000_000;
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/", ${now})`,
+      shopperCtx,
+    ),
+    true,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt({ id: "usr_1" }, "/", ${now})`,
+      shopperCtx,
+    ),
+    false,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/dashboard", ${now})`,
+      shopperCtx,
+    ),
+    false,
+  );
+  vm.runInContext(`window.BlissShopper.dismissSignInPrompt(${now})`, shopperCtx);
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/", ${now + 2 * 24 * 60 * 60 * 1000})`,
+      shopperCtx,
+    ),
+    false,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/", ${now + 3 * 24 * 60 * 60 * 1000 + 1000})`,
+      shopperCtx,
+    ),
+    true,
+  );
+});

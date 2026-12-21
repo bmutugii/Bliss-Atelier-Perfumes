@@ -15,9 +15,53 @@
       menu.querySelector("summary")?.focus?.();
     }
   });
+  const SIGNIN_PROMPT_KEY = "bliss_signin_prompt_dismissed_at";
+  const SIGNIN_PROMPT_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000;
   let user = null,
     csrf = "",
     offset = 0;
+  function safeReturnPath(pathname, search) {
+    const candidate = String(pathname || "/") + String(search || "");
+    if (!candidate.startsWith("/") || candidate.startsWith("//")) return "/";
+    return candidate;
+  }
+  function shouldShowSignInPrompt(currentUser, pathname, nowMs = Date.now()) {
+    if (currentUser) return false;
+    if (/^\/(admin(?:\/|$)|dashboard)/.test(pathname || "")) return false;
+    try {
+      const raw = localStorage.getItem(SIGNIN_PROMPT_KEY);
+      const dismissedAt = Number(raw);
+      if (
+        Number.isFinite(dismissedAt) &&
+        dismissedAt > 0 &&
+        nowMs - dismissedAt < SIGNIN_PROMPT_COOLDOWN_MS
+      ) {
+        return false;
+      }
+    } catch {}
+    return true;
+  }
+  function dismissSignInPrompt(nowMs = Date.now()) {
+    try {
+      localStorage.setItem(SIGNIN_PROMPT_KEY, String(nowMs));
+    } catch {}
+    const prompt = $("googleSignInPrompt");
+    if (prompt) prompt.hidden = true;
+  }
+  function syncSignInPrompt() {
+    const prompt = $("googleSignInPrompt");
+    if (!prompt) return;
+    if (!shouldShowSignInPrompt(user, location.pathname, Date.now())) {
+      prompt.hidden = true;
+      return;
+    }
+    const link = $("googleSignInPromptLink");
+    if (link) {
+      const returnPath = safeReturnPath(location.pathname, location.search);
+      link.href = "/api/auth/google?return_url=" + encodeURIComponent(returnPath);
+    }
+    prompt.hidden = false;
+  }
   function profile() {
     if (!$("shopperSignIn")) return;
     $("shopperSignIn").hidden = !!user;
@@ -139,8 +183,15 @@
         $("shopperAuthMessage").textContent = error.message;
     }
     profile();
+    syncSignInPrompt();
     window.dispatchEvent(new Event("bliss:identity"));
   }
+  $("googleSignInPromptClose")?.addEventListener("click", () => {
+    dismissSignInPrompt();
+  });
+  $("googleSignInPromptLater")?.addEventListener("click", () => {
+    dismissSignInPrompt();
+  });
   const ready = auth();
   $("shopperLogout")?.addEventListener("click", async () => {
     try {
@@ -224,6 +275,8 @@
     write,
     ready,
     profile,
+    shouldShowSignInPrompt,
+    dismissSignInPrompt,
     get user() {
       return user;
     },
