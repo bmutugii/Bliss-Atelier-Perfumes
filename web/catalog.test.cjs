@@ -748,6 +748,38 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
     ),
     "ord_99",
   );
+  assert.strictEqual(
+    vm.runInContext(
+      'extractOrderReceipt({}, { receiptNumber: "QWE12345" })',
+      confirmCtx,
+    ),
+    "QWE12345",
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'extractOrderReceipt({ latest_attempt: { providerReferenceId: "REF99" } }, {})',
+      confirmCtx,
+    ),
+    "REF99",
+  );
+  const confirmTotals = vm.runInContext(
+    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+    confirmCtx,
+  );
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(confirmTotals)), {
+    itemsSubtotal: 2500,
+    deliveryFee: 350,
+    grandTotal: 2850,
+  });
+  const courierTotals = vm.runInContext(
+    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+    confirmCtx,
+  );
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(courierTotals)), {
+    itemsSubtotal: 2500,
+    deliveryFee: 400,
+    grandTotal: 2900,
+  });
 
   const trackCtx = vm.createContext({
     document: { addEventListener: () => {} },
@@ -767,12 +799,27 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
   );
 
   const deliveryPendingSteps = vm.runInContext(
-    'buildOrderTimeline({ delivery_option: "delivery", payment_status: "PENDING", fulfillment_status: "unfulfilled", delivery_quote: { status: "offered", fee_kes: 300 } }, { paymentStatus: "PENDING" })',
+    'buildOrderTimeline({ delivery_option: "delivery", payment_status: "PENDING", fulfillment_status: "unfulfilled", delivery_quote: { status: "pending", amount_kes: 350 } }, { paymentStatus: "PENDING" })',
     trackCtx,
   );
   assert.deepStrictEqual(
     Array.from(deliveryPendingSteps, (s) => s.state),
     ["done", "active", "pending", "pending"],
+  );
+  assert.ok(deliveryPendingSteps[1].note.includes("KES 350"));
+  assert.strictEqual(
+    vm.runInContext(
+      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+      trackCtx,
+    ),
+    2850,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+      trackCtx,
+    ),
+    2900,
   );
 
   const storage = {};
