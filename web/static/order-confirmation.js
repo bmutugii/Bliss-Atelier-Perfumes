@@ -32,6 +32,44 @@ function formatOrderMoney(value) {
   return "KES " + Number(value || 0).toLocaleString("en-KE");
 }
 
+function extractOrderReceipt(order, payStatus) {
+  return (
+    (payStatus && (payStatus.receiptNumber || payStatus.MpesaReceiptNumber)) ||
+    (payStatus &&
+      payStatus.latestAttempt &&
+      (payStatus.latestAttempt.providerReferenceId ||
+        payStatus.latestAttempt.providerTransactionId)) ||
+    (order &&
+      order.latest_attempt &&
+      (order.latest_attempt.providerReferenceId ||
+        order.latest_attempt.providerTransactionId)) ||
+    ""
+  );
+}
+
+function computeConfirmationTotals(order) {
+  const breakdown = order && order.payable_breakdown ? order.payable_breakdown : null;
+  const quote = order && order.delivery_quote ? order.delivery_quote : null;
+  const itemsSubtotal =
+    breakdown && Number.isFinite(breakdown.items_subtotal_kes)
+      ? breakdown.items_subtotal_kes
+      : Number((order && (order.total_kes ?? order.totalKes)) || 0);
+  const deliveryFee =
+    breakdown && Number.isFinite(breakdown.transport_fee_kes)
+      ? breakdown.transport_fee_kes
+      : quote && Number.isFinite(quote.amount_kes)
+        ? quote.amount_kes
+        : 0;
+  const grandTotal =
+    breakdown && Number.isFinite(breakdown.payable_merchant_kes)
+      ? breakdown.payable_merchant_kes +
+        (Number.isFinite(breakdown.customer_direct_kes)
+          ? breakdown.customer_direct_kes
+          : 0)
+      : itemsSubtotal + deliveryFee;
+  return { itemsSubtotal, deliveryFee, grandTotal };
+}
+
 if (typeof document !== "undefined") {
   document.addEventListener("DOMContentLoaded", () => {
     const shop = typeof window !== "undefined" ? window.BlissShopper : null;
@@ -135,15 +173,7 @@ if (typeof document !== "undefined") {
             order.payment_method || "M-Pesa";
         }
 
-        const receipt =
-          (payStatus &&
-            payStatus.latestAttempt &&
-            (payStatus.latestAttempt.provider_ref_id ||
-              payStatus.latestAttempt.provider_tx_id)) ||
-          (order.latest_attempt &&
-            (order.latest_attempt.provider_ref_id ||
-              order.latest_attempt.provider_tx_id)) ||
-          "";
+        const receipt = extractOrderReceipt(order, payStatus);
         if ($("confirmReceiptRow") && $("confirmReceipt")) {
           $("confirmReceiptRow").hidden = !receipt;
           $("confirmReceipt").textContent = receipt || "—";
@@ -177,19 +207,8 @@ if (typeof document !== "undefined") {
             : '<p class="order-flow-meta">No item breakdown available.</p>';
         }
 
-        const breakdown = order.payable_breakdown || null;
-        const itemsSubtotal = breakdown
-          ? breakdown.items_subtotal_kes
-          : order.total_kes || 0;
-        const deliveryFee =
-          breakdown && breakdown.delivery_fee_kes
-            ? breakdown.delivery_fee_kes
-            : order.delivery_quote && order.delivery_quote.fee_kes
-              ? order.delivery_quote.fee_kes
-              : 0;
-        const grandTotal = breakdown
-          ? breakdown.total_payable_kes || itemsSubtotal + deliveryFee
-          : itemsSubtotal + deliveryFee;
+        const { itemsSubtotal, deliveryFee, grandTotal } =
+          computeConfirmationTotals(order);
 
         if ($("confirmItemsSubtotal")) {
           $("confirmItemsSubtotal").textContent =
