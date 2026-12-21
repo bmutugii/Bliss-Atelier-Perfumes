@@ -15,6 +15,8 @@ function buildOrderTimeline(order, status) {
     deliveryOpt === "pickup" || deliveryOpt === "showroom_pickup";
   const quote = order && order.delivery_quote ? order.delivery_quote : null;
   const quoteStatus = quote ? String(quote.status || "").toLowerCase() : "";
+  const quoteAmount =
+    quote && Number.isFinite(quote.amount_kes) ? quote.amount_kes : 0;
   const isPaid = paymentState === "PAID";
   const isExpired = Boolean(status && status.isExpired) || paymentState === "EXPIRED";
 
@@ -26,12 +28,12 @@ function buildOrderTimeline(order, status) {
   } else if (quoteStatus === "accepted" || isPaid) {
     quoteStepState = "done";
     quoteStepNote =
-      quote && quote.fee_kes
-        ? `Courier quote accepted (KES ${Number(quote.fee_kes).toLocaleString("en-KE")}).`
+      quoteAmount > 0
+        ? `Courier quote accepted (KES ${Number(quoteAmount).toLocaleString("en-KE")}).`
         : "Delivery quote accepted.";
   } else if (quoteStatus === "pending" || quoteStatus === "offered") {
     quoteStepState = "active";
-    quoteStepNote = `Quote ready (KES ${Number(quote.fee_kes || 0).toLocaleString("en-KE")}) — awaiting your approval.`;
+    quoteStepNote = `Quote ready (KES ${Number(quoteAmount).toLocaleString("en-KE")}) — awaiting your approval.`;
   } else if (quoteStatus === "rejected") {
     quoteStepState = "attention";
     quoteStepNote = "Quote declined — awaiting updated quote or pickup switch.";
@@ -123,6 +125,31 @@ function resolveTrackedOrderId(pathname, search, activeOrder) {
     return String(activeOrder.id).trim();
   }
   return "";
+}
+
+function computeTrackingTotal(order) {
+  const breakdown =
+    order && order.payable_breakdown ? order.payable_breakdown : null;
+  const quote = order && order.delivery_quote ? order.delivery_quote : null;
+  const itemsSubtotal =
+    breakdown && Number.isFinite(breakdown.items_subtotal_kes)
+      ? breakdown.items_subtotal_kes
+      : Number((order && (order.total_kes ?? order.totalKes)) || 0);
+  const deliveryFee =
+    breakdown && Number.isFinite(breakdown.transport_fee_kes)
+      ? breakdown.transport_fee_kes
+      : quote && Number.isFinite(quote.amount_kes)
+        ? quote.amount_kes
+        : 0;
+  if (breakdown && Number.isFinite(breakdown.payable_merchant_kes)) {
+    return (
+      breakdown.payable_merchant_kes +
+      (Number.isFinite(breakdown.customer_direct_kes)
+        ? breakdown.customer_direct_kes
+        : 0)
+    );
+  }
+  return itemsSubtotal + deliveryFee;
 }
 
 function escapeTrackHTML(value) {
@@ -238,10 +265,7 @@ if (typeof document !== "undefined") {
               ? "Mombasa Atelier Pickup"
               : "Courier Delivery";
         }
-        const totalKes =
-          (order.payable_breakdown && order.payable_breakdown.total_payable_kes) ||
-          order.total_kes ||
-          0;
+        const totalKes = computeTrackingTotal(order);
         if ($("trackingTotal")) {
           $("trackingTotal").textContent =
             "KES " + Number(totalKes).toLocaleString("en-KE");
