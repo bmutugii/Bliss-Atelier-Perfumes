@@ -11,6 +11,7 @@ Planning baseline: 6 October 2026; updated with owner constraints. Target: 10 De
 | [Research decision 005](adr/005-opening-stock-and-product-images.md)    | Open comparison of Excel intake, PostgreSQL opening entry and product-image storage                               |
 | [ADR 004](adr/004-inventory-authority.md)                               | Owner-approved replacement of MyAccurateBooks as stock authority at future cutover                                |
 | [Scope](scope.md)                                                       | Product boundaries, open decisions, and completion criteria                                                       |
+| [Simplification plan](simplification-plan.md)                             | Phased plan to remove unused infra/services and consolidate into a single Go app + PostgreSQL                     |
 | [Current assessment](current-assessment.md)                             | Evidence from the code and improvement priorities                                                                 |
 | [Architecture](architecture.md)                                         | Proposed components, data model, workflows, and API contracts                                                     |
 | [Roadmap and backlog](roadmap.md)                                       | Ordered milestones, issue IDs, dependencies, estimates, acceptance criteria                                       |
