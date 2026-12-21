@@ -134,6 +134,7 @@ templ Header() {
 					</div>
                                         <button id="pwaInstallButton" type="button" hidden>Install App</button>
 					<a class="account-hub-link" href="/account">My Account</a>
+					<a class="account-track-link" href="/track-order">Track Order</a>
 					<a class="account-dashboard" href="/dashboard" data-staff-only hidden>Atelier dashboard</a>
 				</div>
 			</details>
@@ -182,7 +183,8 @@ templ Footer() {
                     </h4>
                     <div class="mt-3 space-y-2">
                         <a href="/" class="footer-link">Collection</a>
-                        <a href="/dashboard" class="footer-link">Operations Dashboard</a>
+                        <a href="/track-order" class="footer-link">Track Order</a>
+                        <a href="/dashboard" class="footer-link" data-staff-only hidden>Operations Dashboard</a>
                         <a href="/cart" class="footer-link">Shopping Cart</a>
                         <a href="/checkout" class="footer-link">Checkout</a>
                     </div>
@@ -327,5 +329,34 @@ templ Footer() {
                 </div>
             </div>
         </div>
+        <aside
+            id="googleSignInPrompt"
+            class="signin-prompt-card"
+            role="region"
+            aria-labelledby="googleSignInPromptTitle"
+            hidden
+        >
+            <button
+                id="googleSignInPromptClose"
+                type="button"
+                class="signin-prompt-close"
+                aria-label="Dismiss sign in prompt"
+            >
+                ×
+            </button>
+            <p class="order-flow-eyebrow">Bliss Atelier · Mombasa</p>
+            <h2 id="googleSignInPromptTitle" class="signin-prompt-title">Sign in with Google</h2>
+            <p class="signin-prompt-copy">
+                Track orders across devices and keep your delivery addresses and scent preferences saved.
+            </p>
+            <div class="signin-prompt-actions">
+                <a id="googleSignInPromptLink" href="/api/auth/google?return_url=/" class="order-primary-btn">
+                    Continue with Google
+                </a>
+                <button id="googleSignInPromptLater" type="button" class="order-secondary-btn">
+                    Maybe later
+                </button>
+            </div>
+        </aside>
     </footer>
 }
