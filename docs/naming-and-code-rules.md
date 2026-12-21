@@ -38,3 +38,14 @@ Plain HTML, CSS and JavaScript remain the delivery stack. Semantic forms and acc
 ## Comments and generated files
 
 Explain invariant or tradeoff, not the line of code. Exported Go APIs have useful comments. Commit reproducible generated contracts/query code if selected, and CI checks for drift. Generated files identify generator/version; edit their source, not output.
+
+## Proof-of-Need Rule (Anti-Overengineering Gate)
+
+No new dependency, infrastructure service (cache, message broker, container, orchestrator), separate binary, abstraction layer, or operational script may be added unless there is **concrete proof** that it is required to improve actual storefront or management functionality.
+
+Before adding anything new, the change/PR must demonstrate all three:
+1. **Concrete problem**: Identify the specific user-facing or operational failure in the current storefront or management platform (not a hypothetical future scale target).
+2. **Why existing tools cannot solve it**: Prove why the current stack (Go standard library + Templ + PostgreSQL + vanilla JS/CSS) cannot handle it cleanly.
+3. **Measurable functionality gain**: State the exact storefront or management capability, correctness fix, or measurable performance/reliability improvement it delivers.
+
+Speculative "best-practice" infrastructure, unused interfaces, duplicate data stores, and resume-driven tooling are rejected by default.
