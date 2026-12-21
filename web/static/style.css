@@ -2325,3 +2325,442 @@ body:has(.landing-main) .site-wishlist:hover {
 .account-empty p {
   margin: 0 0 1rem;
 }
+
+.order-flow-page {
+  min-height: 75vh;
+  background: linear-gradient(180deg, #fff8ef 0%, #f5e9dd 100%);
+  color: #482510;
+  padding: 2.5rem 1.25rem 4rem;
+  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+}
+
+.order-flow-shell {
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.order-flow-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid #e8d5bf;
+  margin-bottom: 1.75rem;
+}
+
+.order-flow-eyebrow {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #92652d;
+}
+
+.order-flow-title {
+  margin: 0.35rem 0 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: clamp(1.9rem, 3.2vw, 2.6rem);
+  font-weight: 600;
+  color: #482510;
+  line-height: 1.15;
+}
+
+.order-flow-subtitle {
+  margin: 0.5rem 0 0;
+  max-width: 58ch;
+  color: #633a20;
+  font-size: 0.95rem;
+}
+
+.order-flow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1.25rem;
+}
+
+.order-flow-hero .order-flow-actions {
+  margin-top: 0;
+}
+
+.order-flow-actions-center {
+  justify-content: center;
+}
+
+.order-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.65rem 1.25rem;
+  border-radius: 10px;
+  border: none;
+  background: #482510;
+  color: #fff8ef;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.order-primary-btn:hover {
+  background: #633a20;
+}
+
+.order-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6rem 1.1rem;
+  border-radius: 10px;
+  border: 1px solid #e8d5bf;
+  background: #fff8ef;
+  color: #482510;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.order-secondary-btn:hover {
+  background: #f5e9dd;
+  border-color: #633a20;
+}
+
+.order-flow-status {
+  margin: 0.75rem 0 1rem;
+  color: #633a20;
+  font-size: 0.9rem;
+}
+
+.order-flow-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+@media (max-width: 820px) {
+  .order-flow-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.order-flow-card {
+  background: #fff8ef;
+  border: 1px solid #e8d5bf;
+  border-radius: 16px;
+  padding: 1.5rem;
+  box-shadow: 0 10px 24px rgba(72, 37, 16, 0.05);
+}
+
+.order-flow-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid #e8d5bf;
+}
+
+.order-flow-card-title {
+  margin: 0.25rem 0 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: #482510;
+  word-break: break-word;
+}
+
+.order-flow-meta {
+  margin: 0.25rem 0 0;
+  color: #633a20;
+  font-size: 0.86rem;
+}
+
+.order-badge {
+  display: inline-block;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(217, 172, 84, 0.28);
+  color: #482510;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.order-badge.is-paid {
+  background: #d9ac54;
+  color: #482510;
+}
+
+.order-meta-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0 0;
+}
+
+.order-meta-list dt {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #92652d;
+}
+
+.order-meta-list dd {
+  margin: 0.25rem 0 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: #482510;
+}
+
+.order-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.order-item-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid #f0e1cf;
+}
+
+.order-totals {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.order-total-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.92rem;
+  color: #633a20;
+}
+
+.order-total-grand {
+  margin-top: 0.35rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid #d9ac54;
+  font-size: 1.05rem;
+  color: #482510;
+}
+
+.order-flow-empty {
+  text-align: center;
+  padding: 2.5rem 1.5rem;
+}
+
+.order-flow-empty h2 {
+  margin: 0 0 0.5rem;
+  font-family: "Playfair Display", Georgia, serif;
+  color: #482510;
+}
+
+.order-flow-empty p {
+  margin: 0 auto 1.25rem;
+  max-width: 48ch;
+  color: #633a20;
+}
+
+.order-track-search-card {
+  margin-bottom: 1.5rem;
+}
+
+.order-track-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.85rem;
+}
+
+.order-track-field {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #482510;
+}
+
+.order-track-field input {
+  padding: 0.68rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid #e8d5bf;
+  background: #fffdf9;
+  color: #482510;
+  font-size: 0.94rem;
+}
+
+.order-recent-wrap {
+  margin-top: 1rem;
+}
+
+.order-recent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.order-recent-chip {
+  padding: 0.4rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid #e8d5bf;
+  background: #f5e9dd;
+  color: #482510;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.order-recent-chip:hover {
+  border-color: #633a20;
+  background: #e8d5bf;
+}
+
+.order-timeline {
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.order-timeline-step {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+}
+
+.order-timeline-dot {
+  width: 14px;
+  height: 14px;
+  margin-top: 0.25rem;
+  border-radius: 999px;
+  border: 2px solid #cdb69c;
+  background: #fff8ef;
+  flex-shrink: 0;
+}
+
+.order-timeline-step.is-done .order-timeline-dot {
+  border-color: #482510;
+  background: #482510;
+}
+
+.order-timeline-step.is-active .order-timeline-dot {
+  border-color: #d9ac54;
+  background: #d9ac54;
+}
+
+.order-timeline-step.is-attention .order-timeline-dot {
+  border-color: #92652d;
+  background: #f5e9dd;
+}
+
+.order-timeline-body strong {
+  display: block;
+  font-size: 0.95rem;
+  color: #482510;
+}
+
+.order-timeline-body p {
+  margin: 0.2rem 0 0;
+  font-size: 0.86rem;
+  color: #633a20;
+}
+
+.signin-prompt-card {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 40;
+  width: min(370px, calc(100vw - 2rem));
+  padding: 1.35rem 1.4rem;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fff8ef, #f5e9dd);
+  border: 1px solid #d9ac54;
+  box-shadow: 0 16px 40px rgba(72, 37, 16, 0.22);
+  color: #482510;
+  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+}
+
+.signin-prompt-close {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.75rem;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #633a20;
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.signin-prompt-close:hover {
+  background: rgba(72, 37, 16, 0.08);
+}
+
+.signin-prompt-title {
+  margin: 0.3rem 0 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #482510;
+}
+
+.signin-prompt-copy {
+  margin: 0.45rem 0 1rem;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: #633a20;
+}
+
+.signin-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.account-track-link {
+  display: block;
+  margin-top: 0.5rem;
+  color: #d8c4a1;
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.account-track-link:hover {
+  color: #e6d3b4;
+}
+
+.order-flow-grid[hidden],
+.order-flow-empty[hidden],
+.order-recent-wrap[hidden],
+.signin-prompt-card[hidden],
+#confirmReceiptRow[hidden],
+#confirmDeliveryFeeRow[hidden],
+#trackConfirmLink[hidden],
+#viewConfirmationLink[hidden],
+#trackOrderLink[hidden] {
+  display: none !important;
+}
