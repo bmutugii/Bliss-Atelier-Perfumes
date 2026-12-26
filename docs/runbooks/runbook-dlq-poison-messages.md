@@ -3,7 +3,7 @@
 **Alerts:** `DlqPoisonMessagesDetected`, `OutboxBacklogGrowing`  
 **Severity:** Critical (P1)  
 **Responsible Owner:** Backend Engineer / SRE Platform  
-**Grafana Dashboard:** [Bliss Atelier - Messaging, Outbox & SRE](http://localhost:3000/d/bliss-messaging-sre)
+**Diagnostics:** PostgreSQL (`public.inbox_message`, `public.outbox_event`), worker logs, and worker `/metrics` (Grafana and Alertmanager were retired from `compose.yaml` in Slice A of [simplification-plan.md](../simplification-plan.md)).
 
 ---
 
@@ -97,6 +97,6 @@ docker compose --profile observability logs worker --tail=100 | grep -E "consume
 
 ## 4. Verification & Recovery Confirmation
 
-1. Ensure `rabbitmq_dlq_messages_gauge` returns to 0. (The worker automatically synchronizes `rabbitmq_dlq_messages_gauge` from active `dead_lettered` records in `public.inbox_message` on message processing and every periodic sweep).
-2. Confirm `outbox_pending_events_gauge` drops below 5.
-3. Alertmanager resolves `DlqPoisonMessagesDetected`.
+1. Confirm dead-lettered records return to `0` in PostgreSQL (`SELECT count(*) FROM public.inbox_message WHERE status = 'dead_lettered' AND consumer_name = 'bliss-notification-worker';`) and verify `rabbitmq_dlq_messages_gauge` drops to `0` on the worker `/metrics` endpoint (synchronized automatically on message processing and periodic sweeps).
+2. Confirm pending outbox rows drop below `5` in PostgreSQL (`SELECT count(*) FROM public.outbox_event WHERE status = 'pending';`) and via `outbox_pending_events_gauge` on `/metrics`.
+3. Confirm no new `consumer_poison` errors appear in `docker compose --profile observability logs worker --tail=100` (historical note: automated Alertmanager resolution no longer applies after removing Alertmanager from `compose.yaml`).

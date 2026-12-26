@@ -1,6 +1,6 @@
 # Database catalog and stock workflow (R09)
 
-Issue: [#15](https://github.com/dev-bramwel/Bliss-Atelier-Perfumes/issues/15). Implementation plan: [issue-15-plan.md](issue-15-plan.md).
+Issue: [#15](https://github.com/dev-bramwel/Bliss-Atelier-Perfumes/issues/15).
 
 ## Approved authority and availability
 

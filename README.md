@@ -1,6 +1,6 @@
 # Bliss Atelier Perfumes
 
-Perfume storefront powered by a unified Go application root featuring Server-Side Rendering (SSR) with [Templ](https://templ.guide) and Tailwind CSS, backed by PostgreSQL. The legacy Express/Prisma prototype is isolated in `legacy/` for fixture and contract verification while full business capabilities are migrated.
+Perfume storefront powered by a unified Go application root featuring Server-Side Rendering (SSR) with [Templ](https://templ.guide) and Tailwind CSS, backed by PostgreSQL.
 
 ## Architecture Overview
 
@@ -21,7 +21,7 @@ The repository is organized as an idiomatic full-stack Go modular monolith:
   - `.templ` components for type-safe server-side rendering (`index`, `cart`, `checkout`, `layout`).
   - `static/`: Bundled static assets (compiled `tailwind.css`, `style.css`, client JavaScript, product imagery).
   - Tailwind CSS build configuration and client component test suites.
-- **`legacy/`**: Preserved Express/Prisma prototype and historical test fixtures.
+- **`testdata/`**: Contract test fixtures and the immutable historical Prisma SQL baseline archive.
 
 ## Quick Start (Docker Core)
 

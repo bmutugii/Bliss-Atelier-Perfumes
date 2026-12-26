@@ -1,7 +1,7 @@
 # R09 catalog and stock evidence
 
 Issue: [#15](https://github.com/dev-bramwel/Bliss-Atelier-Perfumes/issues/15). Branch: `feat/15-dtabase-catalogue` / `develop`. Date: 28 October 2026 (updated 7 November 2026).
-Verification environment: Disposable local Windows/Docker environments, synthetic test fixtures. No production database or payment provider was touched. See [plan](../issue-15-plan.md), [operator workflow](../stock-workflow.md), [R04 reconciliation](../inventory-reconciliation.md), and [ADR 004](../adr/004-inventory-authority.md).
+Verification environment: Disposable local Windows/Docker environments, synthetic test fixtures. No production database or payment provider was touched. See [operator workflow](../stock-workflow.md), [R04 reconciliation](../inventory-reconciliation.md), and [ADR 004](../adr/004-inventory-authority.md).
 
 ## Development vs. launch cutover lifecycle boundary
 
