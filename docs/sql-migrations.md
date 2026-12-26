@@ -70,7 +70,7 @@ For `adopt-legacy`, existing ownership and grants are preserved: verify the same
 
 `npm start` generates the Prisma client and starts Express; it no longer deploys migrations. For an explicitly legacy-only database before adoption, run `npx prisma migrate deploy` manually using its legacy `DATABASE_URL`, then inspect it. Never run that command on an adopted or Go-initialized database. Go-initialized databases intentionally have no fabricated `_prisma_migrations` history.
 
-After adoption, all schema deployment runs through the single Go migration job. Prisma remains a client for the unchanged quoted tables until the application cutover. Do not use `prisma db push`, reset, dev or resolve against adopted databases. Keep runtime credentials unable to execute DDL. Advisory locks coordinate cooperating tools, not arbitrary administrator SQL. Separate application traffic cutover and callback/payment single-writer gates remain in [backend migration](backend-migration.md).
+After adoption, all schema deployment runs through the single Go migration job. Do not use `prisma db push`, reset, dev or resolve against adopted databases. Keep runtime credentials unable to execute DDL. Advisory locks coordinate cooperating tools, not arbitrary administrator SQL. Separate deployment and rollback gates remain in [deployment](deployment.md).
 
 ## Backup, compatible rollback and forward repair
 
