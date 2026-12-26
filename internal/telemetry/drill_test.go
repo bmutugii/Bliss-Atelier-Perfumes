@@ -70,7 +70,7 @@ func TestSyntheticIncidentDrill_ReachesDesignatedResponder(t *testing.T) {
 		{
 			AlertName:   "DlqPoisonMessagesDetected",
 			Severity:    "critical",
-			RunbookURL:  "docs/runbooks/runbook-api-error-surge.md",
+			RunbookURL:  "docs/runbooks/runbook-dlq-poison-messages.md",
 			Description: "One or more unprocessable messages rejected to Dead Letter Queue.",
 		},
 		{
