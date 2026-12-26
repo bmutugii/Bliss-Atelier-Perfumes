@@ -5,10 +5,15 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+const catalogInvalidationChannel = "bliss_catalog_invalidate"
 
 type MemoryCache struct {
 	mu         sync.RWMutex
+	pool       *pgxpool.Pool
 	defaultTTL time.Duration
 	products   []Product
 	hasEntry   bool
@@ -17,10 +22,15 @@ type MemoryCache struct {
 }
 
 func NewMemoryCache(ttl time.Duration) *MemoryCache {
+	return NewSharedMemoryCache(nil, ttl)
+}
+
+func NewSharedMemoryCache(pool *pgxpool.Pool, ttl time.Duration) *MemoryCache {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
 	return &MemoryCache{
+		pool:       pool,
 		defaultTTL: ttl,
 	}
 }
@@ -30,7 +40,14 @@ func cloneProducts(products []Product) []Product {
 		return nil
 	}
 	cp := make([]Product, len(products))
-	copy(cp, products)
+	for i, p := range products {
+		if p.Images != nil {
+			imgs := make([]string, len(p.Images))
+			copy(imgs, p.Images)
+			p.Images = imgs
+		}
+		cp[i] = p
+	}
 	return cp
 }
 
@@ -55,7 +72,7 @@ func (c *MemoryCache) Version(_ context.Context) string {
 	return strconv.FormatUint(c.version, 10)
 }
 
-func (c *MemoryCache) Set(ctx context.Context, products []Product, ttl ...time.Duration) error {
+func (c *MemoryCache) Set(_ context.Context, products []Product, ttl ...time.Duration) error {
 	if c == nil {
 		return nil
 	}
@@ -90,15 +107,96 @@ func (c *MemoryCache) SetVersioned(_ context.Context, products []Product, expect
 	return nil
 }
 
-func (c *MemoryCache) Invalidate(_ context.Context) error {
-	if c == nil {
-		return nil
-	}
+func (c *MemoryCache) invalidateLocal() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.products = nil
 	c.hasEntry = false
 	c.expiresAt = time.Time{}
 	c.version++
-	return nil
+}
+
+func (c *MemoryCache) Invalidate(ctx context.Context) error {
+	if c == nil {
+		return nil
+	}
+	c.invalidateLocal()
+	if c.pool == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, err := c.pool.Exec(ctx, "SELECT pg_notify($1, '')", catalogInvalidationChannel)
+	return err
+}
+
+func (c *MemoryCache) StartInvalidationListener(ctx context.Context) {
+	c.listenLoop(ctx, nil)
+}
+
+func (c *MemoryCache) listenLoop(ctx context.Context, ready chan<- struct{}) {
+	if c == nil || c.pool == nil {
+		return
+	}
+	notifiedReady := false
+	backoff := 250 * time.Millisecond
+	const maxBackoff = 5 * time.Second
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		err := c.listenOnce(ctx, func() {
+			c.invalidateLocal()
+			backoff = 250 * time.Millisecond
+			if ready != nil && !notifiedReady {
+				notifiedReady = true
+				close(ready)
+			}
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+	}
+}
+
+func (c *MemoryCache) listenOnce(ctx context.Context, onListening func()) error {
+	conn, err := c.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		unlistenCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = conn.Exec(unlistenCtx, "UNLISTEN "+catalogInvalidationChannel)
+		cancel()
+		conn.Release()
+	}()
+
+	if _, err := conn.Exec(ctx, "LISTEN "+catalogInvalidationChannel); err != nil {
+		return err
+	}
+	if onListening != nil {
+		onListening()
+	}
+
+	for {
+		if _, err := conn.Conn().WaitForNotification(ctx); err != nil {
+			return err
+		}
+		c.invalidateLocal()
+	}
 }
