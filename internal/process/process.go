@@ -363,20 +363,59 @@ func runRetentionSweep(ctx context.Context, orderStore interface {
 	}
 }
 
+func runAnalyticsBackfillWithRetry(ctx context.Context, backfiller interface {
+	BackfillToOutbox(context.Context) (int64, error)
+}, ioTimeout time.Duration, initialBackoff time.Duration, maxBackoff time.Duration, logger *slog.Logger) {
+	if initialBackoff <= 0 {
+		initialBackoff = 5 * time.Second
+	}
+	if maxBackoff < initialBackoff {
+		maxBackoff = initialBackoff
+	}
+	backoff := initialBackoff
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, ioTimeout)
+		backfilled, err := backfiller.BackfillToOutbox(attemptCtx)
+		cancel()
+		if err == nil {
+			if backfilled > 0 {
+				logger.Info("analytics_backfill_enqueued", "count", backfilled)
+			}
+			return
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			return
+		}
+		logger.Warn("analytics_backfill_failed", "error", err.Error(), "retry_in", backoff.String())
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+}
+
 func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, ioTimeout time.Duration, logger *slog.Logger) {
 	outboxStore := outbox.NewStore(pool)
 	analyticsStore := analytics.NewStore(pool, analytics.DefaultConsumerGroup)
 	notifConsumer := worker.NewNotificationConsumer(pool, nil, logger)
 
-	backfillCtx, cancelBackfill := context.WithTimeout(ctx, ioTimeout)
-	if backfilled, err := analyticsStore.BackfillToOutbox(backfillCtx); err != nil && !errors.Is(err, context.Canceled) {
-		logger.Warn("analytics_backfill_failed", "error", err.Error())
-	} else if backfilled > 0 {
-		logger.Info("analytics_backfill_enqueued", "count", backfilled)
-	}
-	cancelBackfill()
-
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		runAnalyticsBackfillWithRetry(ctx, analyticsStore, ioTimeout, 5*time.Second, 30*time.Second, logger)
+	}()
+
 	notifCfg := outbox.DefaultPublisherConfig()
 	notifCfg.UnlimitedRetries = true
 	notifPub := outbox.NewBackgroundPublisher(outboxStore, notifConsumer, notifCfg, logger)
