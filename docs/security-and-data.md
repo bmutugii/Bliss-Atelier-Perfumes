@@ -4,7 +4,7 @@ Status: target requirements, not a completed security audit. Applies to Go rewri
 
 ## Trust and access boundaries
 
-Browser inputs, provider callbacks and broker messages are untrusted until validated. Never trust client totals, quantities, roles or payment status. Administrative use cases enforce owner permissions server-side, including object ownership and audited mutations. Guest order references alone are not sufficient authorization; use scoped high-entropy tokens with expiry/rotation policy and store only token hashes where appropriate. Avoid tokens in URLs/logs where possible.
+Browser inputs, provider callbacks and queued outbox/event payloads are untrusted until validated. Never trust client totals, quantities, roles or payment status. Administrative use cases enforce owner permissions server-side, including object ownership and audited mutations. Guest order references alone are not sufficient authorization; use scoped high-entropy tokens with expiry/rotation policy and store only token hashes where appropriate. Avoid tokens in URLs/logs where possible.
 
 ### Guest token lifecycle and customer recovery
 
@@ -39,7 +39,7 @@ Separate routine no-refund merchandise policy from duplicate/incorrect-charge co
 
 ## Data lifecycle
 
-Collect minimum contact/location needed for fulfillment. Replace full browser-local customer/order backups with a scoped reference when guest lookup is implemented. Never publish customer data to Kafka analytics by default. Audit actor/action/entity/time/reason without storing secrets. Apply the owner-approved defaults in [R01](release-scope-decisions.md#approved-retention-policy) for financial records, operational contact data, feedback, logs, audit and backups; finalize analytics/event retention before production; enforcement includes exports, backups and replayed events.
+Collect minimum contact/location needed for fulfillment. Replace full browser-local customer/order backups with a scoped reference when guest lookup is implemented. Never include customer PII/contact data in analytics event payloads by default. Audit actor/action/entity/time/reason without storing secrets. Apply the owner-approved defaults in [R01](release-scope-decisions.md#approved-retention-policy) for financial records, operational contact data, feedback, logs, audit and backups; finalize analytics/event retention before production; enforcement includes exports, backups and replayed events.
 
 Public catalog is distinct from private financial/operational records. Transport fees, product sales, exchanges and exceptional corrections have explicit ledger/report definitions. Use UTC persistence; use the approved Africa/Nairobi reporting timezone. Parameterized SQL, output escaping and constrained uploads protect query/template/media boundaries. Inventory imports are validated and auditable; reject malformed mapping instead of corrupting stock.
 
