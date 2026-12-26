@@ -1,6 +1,6 @@
 # Architecture Simplification Plan
 
-Status: In Progress (Slice A complete)  
+Status: In Progress (Slices A & B complete)  
 Scope: Reduce Bliss Atelier Perfumes to a maintainable **storefront + management platform** without losing payment, inventory, or security correctness.
 
 ## 1. Why simplify
@@ -42,10 +42,10 @@ Do **not** remove or weaken:
 - Removed `scripts/k6/`, `scripts/r30-seed.sql`, `scripts/Test-R30CapacityAndRecovery.ps1`, `scripts/test-synthetic-incident-drills.ps1`, and `.github/workflows/r30-capacity.yaml`.
 - Pruned obsolete per-issue scratch plans, removed-infra docs, and broker/cache runbooks; reconciled `docs/README.md`, `docs/architecture.md`, and `docs/naming-and-code-rules.md`.
 
-### Slice B — Remove Kafka (`franz-go`) & RabbitMQ (`amqp091-go`)
-- Remove `internal/analytics/kafka.go`, `internal/messaging/`, `infra/observability/rabbitmq/`, and the `rabbitmq` / `redpanda` services from `compose.yaml`.
-- Write analytics read models and outbox processing directly in-process against PostgreSQL (retaining existing DB tables for `schema-v17.json`).
-- Drop `franz-go`, `franz-go/pkg/kadm`, and `amqp091-go` via `go mod tidy`.
+### Slice B — Remove Kafka (`franz-go`) & RabbitMQ (`amqp091-go`) *(Completed)*
+- Removed `internal/analytics/kafka.go`, `internal/messaging/`, `infra/observability/rabbitmq/`, and the `rabbitmq` / `redpanda` services, volumes, and secrets from `compose.yaml` and `cmd/devstack`.
+- Removed RabbitMQ/Kafka configuration fields from `internal/config/config.go` and wired `internal/process` to dispatch PostgreSQL `outbox_event` rows directly in-process to `worker.NotificationConsumer` and `analytics.Store` (preserving `schema-v17.json` tables).
+- Dropped `github.com/twmb/franz-go`, `github.com/twmb/franz-go/pkg/kadm`, and `github.com/rabbitmq/amqp091-go` via `go mod tidy`.
 
 ### Slice C — Remove Redis (`go-redis`) & SRE Drill Tooling
 - Replace `internal/rediscache/` with a small stdlib `sync.RWMutex` TTL catalog cache and in-memory per-IP/route rate limiter.

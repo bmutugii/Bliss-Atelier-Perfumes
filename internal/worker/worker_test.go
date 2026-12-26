@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 )
 
 type mockDelivery struct {
@@ -34,12 +33,9 @@ func (m *mockDelivery) Nack(requeue bool) error { m.nacked = true; m.requeued = 
 func (m *mockDelivery) RejectToDLQ() error      { m.dlq = true; return nil }
 
 func TestNotificationConsumer_Deduplication(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
-		nil, // in-memory test without pool
-		fakeMessaging,
+		nil,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -85,12 +81,9 @@ func TestNotificationConsumer_Deduplication(t *testing.T) {
 }
 
 func TestNotificationConsumer_PoisonMessageToDLQ(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
 		nil,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -145,12 +138,9 @@ func TestNotificationConsumer_PoisonMessageToDLQ(t *testing.T) {
 }
 
 func TestNotificationConsumer_TransientFailureRequeued(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
 		nil,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -193,12 +183,9 @@ func TestNotificationConsumer_TransientFailureRequeued(t *testing.T) {
 }
 
 func TestNotificationConsumer_PoisonPayloadQuarantined(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
 		nil,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -253,12 +240,9 @@ func TestSyncDLQGauge_NilPool(t *testing.T) {
 
 func TestNotificationConsumer_PersistentInboxReplayAndDeduplication(t *testing.T) {
 	inbox := NewMemoryInboxStore()
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumerWithInbox(
 		inbox,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -375,5 +359,97 @@ func TestNotificationConsumer_PersistentInboxReplayAndDeduplication(t *testing.T
 	// Verify deduplication invariant: handler was NOT called again
 	if atomic.LoadInt32(&handlerCalls) != 1 {
 		t.Fatalf("expected handler calls to remain 1 after duplicate delivery, got %d", atomic.LoadInt32(&handlerCalls))
+	}
+}
+
+type failingDeadLetterInbox struct {
+	*MemoryInboxStore
+	deadLetterErr error
+}
+
+func (f *failingDeadLetterInbox) RecordDeadLetter(ctx context.Context, msgID, consumerName string, payload []byte, reason string) error {
+	if f.deadLetterErr != nil {
+		return f.deadLetterErr
+	}
+	return f.MemoryInboxStore.RecordDeadLetter(ctx, msgID, consumerName, payload, reason)
+}
+
+func TestNotificationConsumer_PublishFailsWhenDeadLetterWriteFails(t *testing.T) {
+	baseInbox := NewMemoryInboxStore()
+	inbox := &failingDeadLetterInbox{
+		MemoryInboxStore: baseInbox,
+		deadLetterErr:    errors.New("db unavailable"),
+	}
+	consumer := NewNotificationConsumerWithInbox(inbox, nil, slog.New(slog.NewTextHandler(os.Stdout, nil)))
+	ctx := context.Background()
+
+	if err := consumer.Publish(ctx, "order.created", "poison-unmarshal-1", []byte("{bad-json")); err == nil {
+		t.Fatal("expected Publish error when unmarshal poison DLQ write fails")
+	}
+	if _, exists := baseInbox.Get("poison-unmarshal-1", ConsumerName); exists {
+		t.Fatal("expected no dead-letter record after failed write")
+	}
+
+	invalidEnv, _ := json.Marshal(events.Envelope{})
+	if err := consumer.Publish(ctx, "order.created", "poison-validate-1", invalidEnv); err == nil {
+		t.Fatal("expected Publish error when validation poison DLQ write fails")
+	}
+
+	corruptPayloadEnv, _ := json.Marshal(events.Envelope{
+		EventID:          "poison-handler-1",
+		EventType:        events.TypeOrderCreated,
+		SchemaVersion:    1,
+		OccurredAt:       time.Now().UTC(),
+		AggregateID:      "ord-1",
+		AggregateVersion: 1,
+		Payload:          []byte(`{not-json}`),
+	})
+	if err := consumer.Publish(ctx, "order.created", "poison-handler-1", corruptPayloadEnv); err == nil {
+		t.Fatal("expected Publish error when handler poison DLQ write fails")
+	}
+	if _, exists := baseInbox.Get("poison-handler-1", ConsumerName); exists {
+		t.Fatal("expected processing claim to be released after failed DLQ write")
+	}
+
+	inbox.deadLetterErr = nil
+	if err := consumer.Publish(ctx, "order.created", "poison-handler-1", corruptPayloadEnv); err != nil {
+		t.Fatalf("expected Publish to succeed once DLQ write recovers, got %v", err)
+	}
+	rec, exists := baseInbox.Get("poison-handler-1", ConsumerName)
+	if !exists || rec.Status != InboxDeadLettered {
+		t.Fatalf("expected durable dead_lettered record after recovery, got exists=%v rec=%+v", exists, rec)
+	}
+}
+
+func TestNotificationConsumer_PublishRejectsMissingIDAndConcurrentClaim(t *testing.T) {
+	inbox := NewMemoryInboxStore()
+	consumer := NewNotificationConsumerWithInbox(inbox, nil, slog.New(slog.NewTextHandler(os.Stdout, nil)))
+	ctx := context.Background()
+
+	if err := consumer.Publish(ctx, "order.created", "", []byte("{}")); err == nil {
+		t.Fatal("expected Publish error for missing message ID")
+	}
+
+	payload, _ := json.Marshal(events.OrderCreatedPayload{OrderID: "ord-claim-1", TotalKes: 2500})
+	envBytes, _ := json.Marshal(events.Envelope{
+		EventID:          "evt-claim-1",
+		EventType:        events.TypeOrderCreated,
+		SchemaVersion:    1,
+		OccurredAt:       time.Now().UTC(),
+		AggregateID:      "ord-claim-1",
+		AggregateVersion: 1,
+		Payload:          payload,
+	})
+	claimed, _, err := inbox.ClaimMessage(ctx, "evt-claim-1", ConsumerName, envBytes)
+	if err != nil || !claimed {
+		t.Fatalf("expected initial claim to succeed: claimed=%v err=%v", claimed, err)
+	}
+	if err := consumer.Publish(ctx, "order.created", "evt-claim-1", envBytes); err == nil {
+		t.Fatal("expected Publish error when another worker holds active claim")
+	}
+
+	consumerNoInbox := NewNotificationConsumer(nil, nil, slog.New(slog.NewTextHandler(os.Stdout, nil)))
+	if err := consumerNoInbox.Publish(ctx, "order.created", "poison-no-inbox", []byte("{bad-json")); err == nil {
+		t.Fatal("expected Publish error when quarantining poison delivery without inbox store")
 	}
 }

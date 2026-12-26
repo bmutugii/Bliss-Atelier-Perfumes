@@ -10,7 +10,7 @@ Future production proposed SLO: 99.9% monthly internal API availability, excludi
 
 Use OpenTelemetry for request/worker traces, structured JSON logs with correlation IDs, Prometheus-compatible metrics and Grafana dashboards (or equivalent managed services). Redact customer phone/address, credentials, callback token/signature and authorization headers. No order/customer/request IDs as metric labels; keep them in access-controlled logs/traces. Sample routine traces but retain errors under a bounded policy.
 
-Dashboards: HTTP throughput/error/duration by route template; CPU/memory/event-loop lag; DB pool usage/slow queries/connections/storage; Redis latency/hits/evictions; RabbitMQ backlog/oldest-job-age/retries/DLQ; Kafka lag if enabled; order creation/conversion; accepted/succeeded/failed/unknown payments and pending age; outbox age; inventory reservation expiry; backup age and synthetic availability.
+Dashboards: HTTP throughput/error/duration by route template; CPU/memory/event-loop lag; DB pool usage/slow queries/connections/storage; Redis latency/hits/evictions; PostgreSQL outbox backlog/retries and inbox dead-letter count (Kafka and RabbitMQ were removed in Slice B); order creation/conversion; accepted/succeeded/failed/unknown payments and pending age; outbox age; inventory reservation expiry; backup age and synthetic availability.
 
 Alerts: sustained API error/latency budget burn; failing readiness; DB pool/storage pressure; accepted payment lacking outcome beyond the reconciler window; growing outbox/queue age; dead letters; stale/failed backups. Define thresholds from staging baselines, responder, escalation and runbook URL. Page on urgent actionable failures; report business trends separately. Test delivery with a synthetic incident before launch.
 
@@ -38,12 +38,12 @@ API/worker Deployments, Services, ingress/TLS, ConfigMaps, external secret integ
 
 - Payment pending/mismatch: inspect attempt and provider reference, query/reconcile, preserve evidence, never initiate a second charge blindly.
 - DB incident/restore: assess, stop unsafe writes, restore into isolated environment, validate counts/receipts, reconcile post-restore provider payments, switch and record data loss.
-- Broker outage/DLQ: preserve outbox, restore service, replay idempotently, inspect poison messages, track backlog to completion.
+- Outbox backlog/DLQ: preserve outbox rows, verify worker liveness and DB connectivity, replay idempotently, inspect dead-lettered poison messages in `public.inbox_message`, and track backlog to completion.
 - Cache outage: use documented read fallback; protect database from request surge; do not bypass required security limits silently.
 - Deployment failure: compare digest/health, roll back compatible image, monitor, escalate migration failures.
 - Security incident: revoke/rotate credentials, preserve access-controlled evidence, contain and notify using approved business policy.
 
-Each runbook needs responsible owner, diagnosis commands/dashboard links, safe actions, verification, escalation and post-incident review. Production backup includes object assets and infrastructure config alongside DB; restore broker data or replay outbox/events according to documented retention.
+Each runbook needs responsible owner, diagnosis commands/dashboard links, safe actions, verification, escalation and post-incident review. Production backup includes object assets and infrastructure config alongside DB; replay PostgreSQL outbox/analytics events according to documented retention.
 
 ## Search and launch
 

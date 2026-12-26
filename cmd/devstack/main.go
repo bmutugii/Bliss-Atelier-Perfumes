@@ -31,7 +31,6 @@ func secrets(directory string) error {
 	names := []string{
 		"admin_password", "migrator_password", "runtime_password", "catalog_password",
 		"migrator_url", "runtime_url", "catalog_url", "drill_responder_token",
-		"rabbitmq_password", "rabbitmq_url",
 	}
 	existing := 0
 	for _, name := range names {
@@ -105,19 +104,6 @@ func secrets(directory string) error {
 			return err
 		}
 		values["drill_responder_token"] = hex.EncodeToString(b)
-	}
-	if _, ok := values["rabbitmq_password"]; !ok {
-		if _, hasURL := values["rabbitmq_url"]; hasURL {
-			return errors.New("partial local credentials exist: rabbitmq_url is present without rabbitmq_password")
-		}
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
-			return err
-		}
-		values["rabbitmq_password"] = hex.EncodeToString(b)
-	}
-	if _, ok := values["rabbitmq_url"]; !ok {
-		values["rabbitmq_url"] = "amqp://bliss:" + values["rabbitmq_password"] + "@rabbitmq:5672/"
 	}
 	for _, name := range names {
 		targetPath := filepath.Join(directory, name)

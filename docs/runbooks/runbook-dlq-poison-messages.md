@@ -1,5 +1,7 @@
 # Runbook: Dead-Letter Queue (DLQ) & Outbox Backlog Triage
 
+> Note: RabbitMQ and Redpanda/Kafka were removed from `compose.yaml` in Slice B of [simplification-plan.md](../simplification-plan.md); outbox events now dispatch directly in-process against PostgreSQL. The PostgreSQL `public.inbox_message` and `public.outbox_event` queries below remain active, while the RabbitMQ broker/shovel commands in Section 3 are historical until Slice C removes the legacy DLQ drill tests.
+
 **Alerts:** `DlqPoisonMessagesDetected`, `OutboxBacklogGrowing`  
 **Severity:** Critical (P1)  
 **Responsible Owner:** Backend Engineer / SRE Platform  

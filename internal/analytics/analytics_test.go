@@ -84,30 +84,6 @@ func TestAnalyticsStore_OwnerAuthorizationRequired(t *testing.T) {
 	}
 }
 
-func TestKafkaDialOpts_TLSAndSASL(t *testing.T) {
-	for _, mech := range []string{"plain", "scram-sha-256", "scram-sha-512"} {
-		opts, err := kafkaDialOpts(ClientConfig{
-			Brokers:       []string{"kafka.example.com:9093"},
-			TLS:           true,
-			SASLMechanism: mech,
-			SASLUsername:  "analytics",
-			SASLPassword:  "secret",
-		})
-		if err != nil {
-			t.Fatalf("mechanism %s failed: %v", mech, err)
-		}
-		if len(opts) < 3 {
-			t.Fatalf("expected seed, tls, and sasl opts for %s, got %d", mech, len(opts))
-		}
-	}
-	if _, err := kafkaDialOpts(ClientConfig{Brokers: []string{"b:9092"}, SASLMechanism: "invalid", SASLUsername: "u", SASLPassword: "p"}); err == nil {
-		t.Fatal("expected error for unsupported SASL mechanism")
-	}
-	if _, err := kafkaDialOpts(ClientConfig{Brokers: []string{"b:9092"}, SASLMechanism: "plain"}); err == nil {
-		t.Fatal("expected error for missing SASL credentials")
-	}
-}
-
 func TestAnalyticsStore_DeduplicationReorderingAndPendingUpdate(t *testing.T) {
 	pool := testDBPool(t)
 	ctx := context.Background()
@@ -216,18 +192,6 @@ func TestAnalyticsStore_DeduplicationReorderingAndPendingUpdate(t *testing.T) {
 	if s2.PendingOrderCount != 1 {
 		t.Fatalf("day2 expected pending order count 1 after SwitchToPickup date update, got %+v", s2)
 	}
-
-	// Preflight failure on unavailable Kafka broker must NOT erase existing projections!
-	badCons := NewConsumer([]string{"127.0.0.1:1"}, DefaultTopic, "test-group-dedup", store, nil)
-	preflightCtx, cancelPreflight := context.WithTimeout(ctx, 2*time.Second)
-	defer cancelPreflight()
-	if _, err := badCons.ReplayAll(preflightCtx); err == nil {
-		t.Fatal("expected ReplayAll to fail when broker is unavailable")
-	}
-	afterErr, err := store.SalesSummary(ctx, owner, fDay1)
-	if err != nil || afterErr.SettledProductRevenueKes != 3500 {
-		t.Fatalf("expected existing projections to remain intact on replay failure, got %+v (err=%v)", afterErr, err)
-	}
 }
 
 func TestAnalyticsReplay_ReproducesR22TotalsAndKafkaOutageIsolation(t *testing.T) {
@@ -315,34 +279,10 @@ func TestAnalyticsReplay_ReproducesR22TotalsAndKafkaOutageIsolation(t *testing.T
 		})
 	}
 
-	if brokersEnv := os.Getenv("GO_TEST_KAFKA_BROKERS"); brokersEnv != "" {
-		brokers := strings.Split(brokersEnv, ",")
-		topic := fmt.Sprintf("bliss.analytics.test.%d", now.UnixNano())
-		if err := EnsureTopic(ctx, brokers, topic, DefaultRetentionMs); err != nil {
-			t.Fatalf("ensure topic: %v", err)
-		}
-		prod, err := NewProducer(brokers, topic)
-		if err != nil {
-			t.Fatalf("new producer: %v", err)
-		}
-		defer prod.Close()
-		for _, env := range envelopes {
-			body, _ := json.Marshal(env)
-			if err := prod.Publish(ctx, env.EventType, env.EventID, body); err != nil {
-				t.Fatalf("kafka publish: %v", err)
-			}
-		}
-		cons := NewConsumer(brokers, topic, "test-group-replay", store, nil)
-		replayed, err := cons.ReplayAll(ctx)
-		if err != nil || replayed != 3 {
-			t.Fatalf("replay expected 3 events, got %d (err=%v)", replayed, err)
-		}
-	} else {
-		for idx, ev := range envelopes {
-			body, _ := json.Marshal(ev)
-			if _, err := store.ApplyEvent(ctx, DefaultTopic, 0, int64(idx), body); err != nil {
-				t.Fatalf("apply %s: %v", ev.EventType, err)
-			}
+	for _, ev := range envelopes {
+		body, _ := json.Marshal(ev)
+		if err := store.Publish(ctx, ev.EventType, ev.EventID, body); err != nil {
+			t.Fatalf("apply %s: %v", ev.EventType, err)
 		}
 	}
 

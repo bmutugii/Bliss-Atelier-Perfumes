@@ -4,9 +4,9 @@ Status: target runbook template. As of 20 October 2026 the owner confirms the Or
 
 ## Environment contract
 
-Development uses synthetic data and fake provider/sandbox. Staging uses isolated DB/brokers/secrets and is excluded from indexing. Production has its own credentials, approved NCBA/STK route, durable data, public HTTPS callback, business policy and operations owner. Free-tier viability must be verified at selection time for persistent storage, sleep behavior, callbacks, broker resources, backups, terms and network access.
+Development uses synthetic data and fake provider/sandbox. Staging uses isolated DB/cache/secrets and is excluded from indexing. Production has its own credentials, approved NCBA/STK route, durable data, public HTTPS callback, business policy and operations owner. Free-tier viability must be verified at selection time for persistent storage, sleep behavior, callbacks, cache/worker resources, backups, terms and network access.
 
-Required config categories: application mode/listen address, DB URL/pool limits, frontend origin, provider environment/credentials/callback, collection reference distinct from order ID, Redis/RabbitMQ/Kafka connections, telemetry endpoints and admin/session secrets. Define schema and startup validation with Go foundation. Never print full configuration or store real collection/account references in committed manifests.
+Required config categories: application mode/listen address, DB URL/pool limits, frontend origin, provider environment/credentials/callback, collection reference distinct from order ID, optional Redis connection (Kafka and RabbitMQ were removed in Slice B; Redis removal is scheduled in Slice C), telemetry endpoints and admin/session secrets. Define schema and startup validation with Go foundation. Never print full configuration or store real collection/account references in committed manifests.
 
 ### SEO configuration (R24)
 

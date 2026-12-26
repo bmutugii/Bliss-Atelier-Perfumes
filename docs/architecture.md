@@ -72,4 +72,4 @@ scripts/                 # Local setup, backup/restore, and CI verification scri
 
 ## Simplification Direction
 
-Legacy Express/Prisma (`legacy/`), Kubernetes manifests (`infra/k8s/`), k6 harnesses, and Prometheus/Alertmanager/Grafana stacks have been removed. Remaining broker/cache dependencies (`franz-go`, `amqp091-go`, `go-redis`) and multi-binary splits are scheduled for removal in Slices B–D of [Simplification Plan](simplification-plan.md), governed by the Proof-of-Need Rule in [Naming and code rules](naming-and-code-rules.md).
+Legacy Express/Prisma (`legacy/`), Kubernetes manifests (`infra/k8s/`), k6 harnesses, Prometheus/Alertmanager/Grafana stacks, and Kafka/RabbitMQ brokers (`franz-go`, `amqp091-go`) have been removed in Slices A–B. Remaining Redis (`go-redis`) cache/rate-limit dependencies and multi-binary splits are scheduled for removal in Slices C–D of [Simplification Plan](simplification-plan.md), governed by the Proof-of-Need Rule in [Naming and code rules](naming-and-code-rules.md).

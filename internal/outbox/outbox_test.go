@@ -11,9 +11,43 @@ import (
 	"time"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
+
+type publishedMessage struct {
+	RoutingKey string
+	MessageID  string
+	Body       []byte
+}
+
+type fakePublisher struct {
+	down      bool
+	published []publishedMessage
+}
+
+func newFakePublisher() *fakePublisher {
+	return &fakePublisher{}
+}
+
+func (f *fakePublisher) Publish(_ context.Context, routingKey string, messageID string, body []byte) error {
+	if f.down {
+		return errors.New("publisher unavailable")
+	}
+	f.published = append(f.published, publishedMessage{RoutingKey: routingKey, MessageID: messageID, Body: body})
+	return nil
+}
+
+func (f *fakePublisher) GetPublished() []publishedMessage {
+	return f.published
+}
+
+func (f *fakePublisher) SetBrokerDown(down bool) {
+	f.down = down
+}
+
+func (f *fakePublisher) Close() error {
+	return nil
+}
 
 func TestToRoutingKey(t *testing.T) {
 	tests := []struct {
@@ -55,6 +89,11 @@ type mockOutboxStore struct {
 	pending             []EventRecord
 	published           []string
 	failed              map[string]string
+	failedMaxRetries    map[string]int
+	retryCounts         map[string]int
+	permanentlyFailed   map[string]bool
+	recordsByID         map[string]EventRecord
+	requeueOnFail       bool
 	countErr            error
 	postPublishCountErr error
 	countCalls          int
@@ -91,12 +130,34 @@ func (m *mockOutboxStore) MarkFailed(ctx context.Context, id, reason string, max
 	if m.failed == nil {
 		m.failed = make(map[string]string)
 	}
+	if m.failedMaxRetries == nil {
+		m.failedMaxRetries = make(map[string]int)
+	}
+	if m.retryCounts == nil {
+		m.retryCounts = make(map[string]int)
+	}
+	if m.permanentlyFailed == nil {
+		m.permanentlyFailed = make(map[string]bool)
+	}
 	m.failed[id] = reason
+	m.failedMaxRetries[id] = maxRetries
+	m.retryCounts[id]++
+	if maxRetries > 0 && m.retryCounts[id] >= maxRetries {
+		m.permanentlyFailed[id] = true
+		return nil
+	}
+	if m.requeueOnFail {
+		if rec, ok := m.recordsByID[id]; ok {
+			rec.RetryCount = m.retryCounts[id]
+			rec.Status = StatusPending
+			m.pending = append(m.pending, rec)
+		}
+	}
 	return nil
 }
 
 func TestBackgroundPublisher_LifecycleAndConfirms(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	payload, _ := json.Marshal(events.OrderCreatedPayload{
@@ -196,7 +257,7 @@ func TestBackgroundPublisher_LifecycleAndConfirms(t *testing.T) {
 }
 
 func TestBackgroundPublisher_BrokerOutage(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	ctx := context.Background()
@@ -219,7 +280,7 @@ func TestBackgroundPublisher_BrokerOutage(t *testing.T) {
 }
 
 func TestBackgroundPublisher_BacklogGaugeReflectsTotalBacklogOverBatchLimit(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	payload := json.RawMessage(`{"orderId":"ord-1"}`)
@@ -257,7 +318,7 @@ func TestBackgroundPublisher_BacklogGaugeReflectsTotalBacklogOverBatchLimit(t *t
 }
 
 func TestBackgroundPublisher_CountPendingErrorSetsUnavailableGauge(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	mockStore := &mockOutboxStore{
@@ -289,7 +350,7 @@ func TestBackgroundPublisher_CountPendingErrorSetsUnavailableGauge(t *testing.T)
 }
 
 func TestBackgroundPublisher_PostPublishCountPendingErrorSetsUnavailableGauge(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	payload := json.RawMessage(`{"orderId":"ord-post-count-err"}`)
@@ -323,5 +384,50 @@ func TestBackgroundPublisher_PostPublishCountPendingErrorSetsUnavailableGauge(t 
 	}
 	if !strings.Contains(metricsOutput, `outbox_count_errors_total{destination="rabbitmq"}`) {
 		t.Errorf("expected outbox_count_errors_total to increment on post-publish error, got:\n%s", metricsOutput)
+	}
+}
+
+func TestBackgroundPublisher_UnlimitedRetriesRecoversAfterTransientFailures(t *testing.T) {
+	fakeProducer := newFakePublisher()
+	defer fakeProducer.Close()
+	fakeProducer.SetBrokerDown(true)
+
+	rec := EventRecord{
+		ID:          "evt-transient-retry",
+		EventType:   events.TypeOrderCreated,
+		Payload:     json.RawMessage(`{"orderId":"ord-retry-1"}`),
+		Destination: DefaultDestination,
+		Status:      StatusPending,
+		CreatedAt:   time.Now().UTC(),
+	}
+	mockStore := &mockOutboxStore{
+		pending:       []EventRecord{rec},
+		recordsByID:   map[string]EventRecord{rec.ID: rec},
+		requeueOnFail: true,
+	}
+
+	cfg := DefaultPublisherConfig()
+	cfg.UnlimitedRetries = true
+	pub := NewBackgroundPublisher(mockStore, fakeProducer, cfg, slog.Default())
+	ctx := context.Background()
+
+	for i := 0; i < DefaultMaxRetries+3; i++ {
+		if err := pub.ProcessBatch(ctx); err != nil {
+			t.Fatalf("attempt %d returned unexpected error: %v", i+1, err)
+		}
+		if mockStore.permanentlyFailed[rec.ID] {
+			t.Fatalf("event was permanently marked failed on attempt %d despite UnlimitedRetries", i+1)
+		}
+		if got := mockStore.failedMaxRetries[rec.ID]; got != 0 {
+			t.Fatalf("expected MarkFailed maxRetries=0 when UnlimitedRetries=true, got %d", got)
+		}
+	}
+
+	fakeProducer.SetBrokerDown(false)
+	if err := pub.ProcessBatch(ctx); err != nil {
+		t.Fatalf("recovery batch failed: %v", err)
+	}
+	if len(mockStore.published) != 1 || mockStore.published[0] != rec.ID {
+		t.Fatalf("expected event %s to publish after transient outage cleared, got %v", rec.ID, mockStore.published)
 	}
 }
