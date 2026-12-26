@@ -136,7 +136,7 @@ Configured in `infra/observability/prometheus/alerts.yml` and `infra/observabili
 | `DbPoolSaturation`          | Acquired pool conns > 85% of max      | Critical | [`runbook-database-pool-exhaustion.md`](../runbooks/runbook-database-pool-exhaustion.md)             |
 | `UnresolvedPaymentSpike`    | Unresolved attempts > 3               | Critical | [`runbook-payment-reconciliation-failure.md`](../runbooks/runbook-payment-reconciliation-failure.md) |
 | `PaymentExceptionDetected`  | Any financial exception raised        | Critical | [`runbook-payment-reconciliation-failure.md`](../runbooks/runbook-payment-reconciliation-failure.md) |
-| `DlqPoisonMessagesDetected` | Dead-letter queue count > 0           | Critical | [`runbook-dlq-poison-messages.md`](../runbooks/runbook-dlq-poison-messages.md)                       |
+| `DlqPoisonMessagesDetected` | Dead-letter queue count > 0           | Critical | `runbook-dlq-poison-messages.md` (retired in Slice C)                                                |
 | `OutboxBacklogGrowing`      | Outbox pending events > 20            | Warning  | `runbook-outbox-backlog.md` (retired in Slice A)                                                     |
 | `RedisOutageFallbackActive` | Redis operation error rate > 0        | Warning  | `runbook-cache-and-rate-limit-outage.md` (retired in Slice A)                                        |
 | `ServiceTargetDown`         | Scrape target unreachable (`up == 0`) | Critical | [`runbook-api-error-surge.md`](../runbooks/runbook-api-error-surge.md)                               |
