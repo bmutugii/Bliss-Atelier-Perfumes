@@ -1,14 +1,12 @@
 # System Architecture
 
-Status: Active — Go + Templ + PostgreSQL modular monolith (simplifying toward a single Go binary per [Simplification Plan](simplification-plan.md)).
+Status: Active — single-binary Go + Templ + PostgreSQL modular monolith ([Simplification Plan](simplification-plan.md) complete).
 
 ```mermaid
 flowchart LR
   U[Mobile and desktop shoppers & staff] --> E[HTTPS edge / Caddy]
-  E --> W[Templ SSR Storefront & Admin UI]
-  E --> A[Go HTTP API]
-  W --> P[(PostgreSQL)]
-  A --> P
+  E --> A[Unified Go App: Templ SSR + HTTP API + Background Loops]
+  A --> P[(PostgreSQL)]
   A --> M[M-Pesa / NCBA Payment Provider]
   M --> A
 ```
@@ -33,14 +31,11 @@ flowchart LR
 
 ```text
 cmd/
-  api/                   # HTTP API server
+  app/                   # Unified Go app (Templ SSR + HTTP API + background workers + probe)
   devstack/              # Local secrets & dev utilities
   fakeprovider/          # Deterministic M-Pesa test fixture
   migrate/               # Explicit transactional SQL migration runner
-  probe/                 # Container healthcheck utility
   stock/                 # Inventory & opening stock CLI
-  web/                   # Templ SSR storefront server & API proxy
-  worker/                # Background worker (slated to fold into single binary)
 internal/
   analytics/             # Funnel and sales reporting stores
   auth/                  # Google OIDC PKCE, sessions, CSRF, RBAC, audit logs
@@ -72,4 +67,4 @@ scripts/                 # Local setup, backup/restore, and CI verification scri
 
 ## Simplification Direction
 
-Legacy Express/Prisma (`legacy/`), Kubernetes manifests (`infra/k8s/`), k6 harnesses, Prometheus/Alertmanager/Grafana stacks, Kafka/RabbitMQ brokers (`franz-go`, `amqp091-go`), Redis (`go-redis`), and SRE drill tooling have been removed in Slices A–C. Remaining multi-binary consolidation into a single Go binary is scheduled for Slice D of [Simplification Plan](simplification-plan.md), governed by the Proof-of-Need Rule in [Naming and code rules](naming-and-code-rules.md).
+All four simplification slices (A–D) of [Simplification Plan](simplification-plan.md) are complete: legacy Express/Prisma (`legacy/`), Kubernetes manifests (`infra/k8s/`), k6 harnesses, Prometheus/Alertmanager/Grafana stacks, Kafka/RabbitMQ brokers (`franz-go`, `amqp091-go`), Redis (`go-redis`), SRE drill tooling, and separate `cmd/web`, `cmd/api`, `cmd/worker`, and `cmd/probe` binaries have been retired into a single Go application binary (`cmd/app`) backed by PostgreSQL, governed by the Proof-of-Need Rule in [Naming and code rules](naming-and-code-rules.md).
