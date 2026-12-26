@@ -14,9 +14,44 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
+
+type Delivery interface {
+	MessageID() string
+	RoutingKey() string
+	Body() []byte
+	Redelivered() bool
+	Ack() error
+	Nack(requeue bool) error
+	RejectToDLQ() error
+}
+
+type Consumer interface {
+	Consume(ctx context.Context, handler func(context.Context, Delivery) error) error
+}
+
+type localDelivery struct {
+	msgID      string
+	routingKey string
+	body       []byte
+	acked      bool
+	nacked     bool
+	requeued   bool
+	dlq        bool
+}
+
+func (d *localDelivery) MessageID() string  { return d.msgID }
+func (d *localDelivery) RoutingKey() string { return d.routingKey }
+func (d *localDelivery) Body() []byte       { return d.body }
+func (d *localDelivery) Redelivered() bool  { return false }
+func (d *localDelivery) Ack() error         { d.acked = true; return nil }
+func (d *localDelivery) Nack(requeue bool) error {
+	d.nacked = true
+	d.requeued = requeue
+	return nil
+}
+func (d *localDelivery) RejectToDLQ() error { d.dlq = true; return nil }
 
 // ConsumerName identifying this background worker in public.inbox_message.
 const ConsumerName = "bliss-notification-worker"
@@ -49,14 +84,13 @@ type HandlerFunc func(ctx context.Context, env events.Envelope) error
 type NotificationConsumer struct {
 	pool     *pgxpool.Pool
 	inbox    InboxStore
-	consumer messaging.Consumer
+	consumer Consumer
 	handlers map[string]HandlerFunc
 	logger   *slog.Logger
 	mu       sync.RWMutex
 }
 
-// NewNotificationConsumer initializes the consumer with default event handlers.
-func NewNotificationConsumer(pool *pgxpool.Pool, consumer messaging.Consumer, logger *slog.Logger) *NotificationConsumer {
+func NewNotificationConsumer(pool *pgxpool.Pool, consumer Consumer, logger *slog.Logger) *NotificationConsumer {
 	var inbox InboxStore
 	if pool != nil {
 		inbox = NewPGInboxStore(pool)
@@ -66,8 +100,7 @@ func NewNotificationConsumer(pool *pgxpool.Pool, consumer messaging.Consumer, lo
 	return nc
 }
 
-// NewNotificationConsumerWithInbox initializes the consumer with a custom InboxStore.
-func NewNotificationConsumerWithInbox(inbox InboxStore, consumer messaging.Consumer, logger *slog.Logger) *NotificationConsumer {
+func NewNotificationConsumerWithInbox(inbox InboxStore, consumer Consumer, logger *slog.Logger) *NotificationConsumer {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -94,14 +127,29 @@ func (c *NotificationConsumer) RegisterHandler(eventType string, handler Handler
 	c.handlers[eventType] = handler
 }
 
-// Start begins consuming deliveries from the queue until context cancellation.
 func (c *NotificationConsumer) Start(ctx context.Context) error {
 	c.logger.InfoContext(ctx, "notification_consumer_started", "consumer_name", ConsumerName)
+	if c.consumer == nil {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	return c.consumer.Consume(ctx, c.ProcessDelivery)
 }
 
-// ProcessDelivery handles a single delivered message with deduplication, atomic pre-claiming, and DLQ routing.
-func (c *NotificationConsumer) ProcessDelivery(ctx context.Context, d messaging.Delivery) error {
+func (c *NotificationConsumer) Publish(ctx context.Context, routingKey string, messageID string, body []byte) error {
+	d := &localDelivery{
+		msgID:      messageID,
+		routingKey: routingKey,
+		body:       body,
+	}
+	err := c.ProcessDelivery(ctx, d)
+	if err != nil && d.nacked && d.requeued {
+		return err
+	}
+	return nil
+}
+
+func (c *NotificationConsumer) ProcessDelivery(ctx context.Context, d Delivery) error {
 	msgID := d.MessageID()
 	if msgID == "" {
 		// Deliveries without message IDs are treated as poison
