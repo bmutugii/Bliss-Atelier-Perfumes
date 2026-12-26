@@ -1,6 +1,6 @@
 # Docker core stack (R07 / #13)
 
-Implemented local frontend/API/PostgreSQL with a one-shot migration job and an isolated fake provider. See [verification evidence](evidence/r07-docker-core.md). Infrastructure/observability overlays and worker processing remain later slices.
+Implemented local unified Go app (`cmd/app`) + PostgreSQL (`db`) with a one-shot migration job (`migrate`) and an isolated fake payment provider (`fake-provider`). See [verification evidence](evidence/r07-docker-core.md) and [simplification-plan.md](simplification-plan.md).
 
 ## Fresh checkout
 
@@ -9,29 +9,27 @@ Requires Docker with Linux containers, Compose supporting successful one-shot de
 ```powershell
 go run ./cmd/devstack secrets .local/dev
 docker compose config --quiet
-docker compose build db api frontend
+docker compose build db app
 docker compose up -d --wait --wait-timeout 120
 ```
 
-Open `http://127.0.0.1:8080/`, `/cart.html`, or `/checkout.html`. API base is empty; `/api/` proxies to internal Go. `/api/health/live` and `/api/health/ready` exercise this same-origin route. The Go foundation still has no order/payment routes: this serves the checkout interface, but order submission returns 404 until the order/payment migration slices. The fake provider is a transport fixture, not a checkout backend.
+Open `http://127.0.0.1:8080/`, `/cart`, or `/checkout`. API base is empty; `/api/` and `/` are served directly from the unified `app` process without an internal reverse proxy hop. `/api/health/live` and `/api/health/ready` exercise same-origin liveness and schema readiness. The fake provider is a deterministic transport fixture for local testing.
 
 With GNU Make, use `make setup build up`; other targets are `down`, `logs`, `test`, and Windows `docker-test`. Direct Go/Compose commands work on Linux/macOS; the disposable acceptance script currently requires PowerShell. Optional non-secret overrides are in root `.env.example`: project name, loopback port and credential directory. A custom `BLISS_SECRET_DIR` must match the directory supplied to `devstack secrets`.
 
 ## Images and boundaries
 
-| Service/artifact    | Contract                                                                                                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend Dockerfile  | Digest-pinned Go 1.27.3 builder, module verification, static trimmed binaries; scratch runtime with CA bundle, UID/GID 10001.                                                               |
-| Frontend Dockerfile | Same pinned builder, Go static server/proxy/probe; scratch runtime, CA bundle, local assets, UID/GID 10001.                                                                                 |
-| PostgreSQL          | Derived from digest-pinned PostgreSQL 17 Alpine with unused `gosu` removed; native UID/GID 70, persistent named volume, no host DB port. Root startup is not supported by this local image. |
-| Migration job       | Empty/current local database only; verifies/runs baseline, installs runtime grants and a restricted readiness function; exits before API starts. Legacy adoption is deliberately rejected.  |
-| API                 | Runtime-role DSN, opt-in schema readiness, no host port, no live-provider egress.                                                                                                           |
-| Fake provider       | Private, bounded deterministic fixture on 8090, no live credentials or external calls.                                                                                                      |
-| Frontend            | Only published port: loopback 8080. Fixed upstream `api:5001`; client forwarding headers discarded; sanitized proxy failures.                                                               |
+| Service/artifact | Contract                                                                                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App Dockerfile   | Digest-pinned Go builder, Templ generation, module verification, static trimmed binaries (`app`, `migrate`, `devstack`, `fakeprovider`, `stock`); scratch runtime with CA bundle, UID/GID 10001. |
+| PostgreSQL       | Derived from digest-pinned PostgreSQL 17 Alpine with unused `gosu` removed; native UID/GID 70, persistent named volume, no host DB port. Root startup is not supported by this local image. |
+| Migration job    | Empty/current local database only; verifies/runs baseline, installs runtime grants and a restricted readiness function; exits before `app` starts. Legacy adoption is deliberately rejected. |
+| Unified app      | Single `bliss_runtime` DSN, opt-in schema readiness, Templ SSR + `/api/` + in-process background workers + built-in `probe`; only published port is loopback `127.0.0.1:8080`.             |
+| Fake provider    | Private, bounded deterministic fixture on 8090, no live credentials or external calls.                                                                                                      |
 
-Application filesystems are read-only. All services are non-root, drop capabilities, use no-new-privileges, and bound CPU, RAM and processes. API/worker/migrate/probe/devstack binaries share an image; worker processing is not enabled. No Docker socket or home directory mounts. The database uses its normal writable runtime/data locations.
+Application filesystems are read-only. All services are non-root, drop capabilities, use no-new-privileges, and bound CPU, RAM and processes. `app`, `migrate`, `devstack`, `fakeprovider`, and `stock` binaries share one `bliss-app` image. No Docker socket or home directory mounts. The database uses its normal writable runtime/data locations.
 
-DB/API/migration/provider use an `internal: true` network only. Frontend also has an edge network for loopback publication. Application containers cannot reach live payment hosts. Tailwind CSS, scripts and images are local. Optional browser Google-font requests may fail offline; fallback fonts keep the page usable. Image pins live in Dockerfiles/Compose and require reviewed upgrades.
+DB/migration/provider use an `internal: true` network only. `app` also attaches to the `edge` network for loopback publication (`127.0.0.1:8080`). Tailwind CSS, scripts and images are local. Optional browser Google-font requests may fail offline; fallback fonts keep the page usable. Image pins live in Dockerfiles/Compose and require reviewed upgrades.
 
 ## Credentials and roles
 
@@ -45,7 +43,7 @@ The immutable baseline and business schema remain unchanged; local bootstrap add
 
 ## Startup, persistence and rollback
 
-Healthy DB gates migration; successful migration gates API; ready API gates frontend. Failed migration exits nonzero and blocks dependent startup. Schema drift after startup makes readiness 503 while liveness stays 200. Starting API separately cannot bypass that schema check.
+Healthy DB gates migration; successful migration gates `app`. Failed migration exits nonzero and blocks dependent startup. Schema drift after startup makes readiness 503 while liveness stays 200. Starting `app` separately cannot bypass that schema check.
 
 Routine shutdown and recreation preserve the named database volume:
 
@@ -65,7 +63,7 @@ The [Docker core CI workflow](../.github/workflows/docker-core.yaml) runs on PRs
 Private `POST http://fake-provider:8090/payments` accepts synthetic `{"amount":2500}`. `X-Fixture-Mode` selects acceptance, `reject` (422), or `malformed` JSON. Responses/IDs are fixed synthetic values. This is neither a Daraja nor NCBA emulator and never marks actual orders paid.
 
 ```powershell
-docker compose run --rm --no-deps --entrypoint /app/devstack api provider-check
+docker compose run --rm --no-deps --entrypoint /app/devstack app provider-check
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Test-DockerCore.ps1
 ```
 
