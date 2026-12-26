@@ -143,8 +143,17 @@ func (c *NotificationConsumer) Publish(ctx context.Context, routingKey string, m
 		body:       body,
 	}
 	err := c.ProcessDelivery(ctx, d)
-	if err != nil && d.nacked && d.requeued {
+	if err != nil {
 		return err
+	}
+	if d.nacked && d.requeued {
+		return errors.New("delivery requeued")
+	}
+	if d.dlq && c.inbox == nil {
+		return errors.New("cannot quarantine poison delivery without inbox store")
+	}
+	if !d.acked && !d.dlq {
+		return errors.New("delivery was not acknowledged")
 	}
 	return nil
 }
@@ -168,7 +177,12 @@ func (c *NotificationConsumer) ProcessDelivery(ctx context.Context, d Delivery) 
 	var env events.Envelope
 	if err := json.Unmarshal(d.Body(), &env); err != nil {
 		c.logger.ErrorContext(ctx, "consumer_poison_message_unmarshal_failed", "msg_id", msgID, "error", err.Error())
-		c.recordDeadLetter(ctx, msgID, d.Body(), "unmarshal failed: "+err.Error())
+		if dlqErr := c.recordDeadLetter(ctx, msgID, d.Body(), "unmarshal failed: "+err.Error()); dlqErr != nil {
+			c.logger.ErrorContext(ctx, "consumer_record_dlq_failed", "msg_id", msgID, "error", dlqErr.Error())
+			telemetry.RabbitMQMessagesConsumedTotal.Inc("notifications", "nack")
+			_ = d.Nack(true)
+			return dlqErr
+		}
 		telemetry.RabbitMQMessagesConsumedTotal.Inc("notifications", "dead_letter")
 		if c.inbox == nil {
 			telemetry.RabbitMQDLQMessagesGauge.Inc("dead_letter")
@@ -183,7 +197,12 @@ func (c *NotificationConsumer) ProcessDelivery(ctx context.Context, d Delivery) 
 
 	if err := env.Validate(); err != nil {
 		c.logger.ErrorContext(ctx, "consumer_poison_message_validation_failed", "msg_id", msgID, "error", err.Error())
-		c.recordDeadLetter(ctx, msgID, d.Body(), "validation failed: "+err.Error())
+		if dlqErr := c.recordDeadLetter(ctx, msgID, d.Body(), "validation failed: "+err.Error()); dlqErr != nil {
+			c.logger.ErrorContext(ctx, "consumer_record_dlq_failed", "msg_id", msgID, "error", dlqErr.Error())
+			telemetry.RabbitMQMessagesConsumedTotal.Inc("notifications", "nack")
+			_ = d.Nack(true)
+			return dlqErr
+		}
 		telemetry.RabbitMQMessagesConsumedTotal.Inc("notifications", "dead_letter")
 		if c.inbox == nil {
 			telemetry.RabbitMQDLQMessagesGauge.Inc("dead_letter")
@@ -218,7 +237,13 @@ func (c *NotificationConsumer) ProcessDelivery(ctx context.Context, d Delivery) 
 		if err := handler(ctx, env); err != nil {
 			if errors.Is(err, ErrPoisonPayload) {
 				c.logger.ErrorContext(ctx, "consumer_poison_payload_quarantined", "msg_id", msgID, "event_id", env.EventID, "error", err.Error())
-				c.recordDeadLetter(ctx, msgID, d.Body(), "payload rejected: "+err.Error())
+				if dlqErr := c.recordDeadLetter(ctx, msgID, d.Body(), "payload rejected: "+err.Error()); dlqErr != nil {
+					c.logger.ErrorContext(ctx, "consumer_record_dlq_failed", "msg_id", msgID, "event_id", env.EventID, "error", dlqErr.Error())
+					telemetry.RabbitMQMessagesConsumedTotal.Inc("notifications", "nack")
+					c.releaseProcessingClaim(ctx, msgID)
+					_ = d.Nack(true)
+					return dlqErr
+				}
 				telemetry.RabbitMQMessagesConsumedTotal.Inc("notifications", "dead_letter")
 				if c.inbox == nil {
 					telemetry.RabbitMQDLQMessagesGauge.Inc("dead_letter")
@@ -276,12 +301,15 @@ func (c *NotificationConsumer) recordProcessed(ctx context.Context, msgID string
 	return err
 }
 
-func (c *NotificationConsumer) recordDeadLetter(ctx context.Context, msgID string, payload []byte, reason string) {
+func (c *NotificationConsumer) recordDeadLetter(ctx context.Context, msgID string, payload []byte, reason string) error {
 	if c.inbox == nil {
-		return
+		return nil
 	}
-	_ = c.inbox.RecordDeadLetter(ctx, msgID, ConsumerName, payload, reason)
+	if err := c.inbox.RecordDeadLetter(ctx, msgID, ConsumerName, payload, reason); err != nil {
+		return err
+	}
 	_, _ = c.SyncDLQGauge(ctx)
+	return nil
 }
 
 // SyncDLQGauge updates the dead_letter queue gauge based on persistent state in inbox_message.
