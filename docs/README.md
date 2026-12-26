@@ -44,7 +44,6 @@ Bliss Atelier Perfumes is a **Go + Templ + PostgreSQL** modular monolith serving
 - [Database pool exhaustion](runbooks/runbook-database-pool-exhaustion.md)
 - [Payment reconciliation failure](runbooks/runbook-payment-reconciliation-failure.md)
 - [API error surge](runbooks/runbook-api-error-surge.md)
-- [DLQ poison messages](runbooks/runbook-dlq-poison-messages.md) (retained for inbox dead-letter quarantine until Slice C removes legacy DLQ drill tests)
 - [Deployment rollback](runbooks/runbook-deployment-rollback.md)
 
 ## Decisions & Historical Evidence
