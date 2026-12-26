@@ -143,21 +143,24 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 
 	switch command {
 	case "api":
+		var maxConns int32
 		if pool != nil {
 			telemetry.RegisterPoolStats(pool)
-			if pool.Config().MaxConns > 1 {
-				listenerCtx, cancelListener := context.WithCancel(ctx)
-				var listenerWg sync.WaitGroup
-				listenerWg.Add(1)
-				go func() {
-					defer listenerWg.Done()
-					catalogCache.StartInvalidationListener(listenerCtx)
-				}()
-				defer func() {
-					cancelListener()
-					listenerWg.Wait()
-				}()
-			}
+			maxConns = pool.Config().MaxConns
+		}
+		apiCatalogCache, startListener := selectAPICatalogCache(pool != nil, maxConns, catalogCache, logger)
+		if startListener {
+			listenerCtx, cancelListener := context.WithCancel(ctx)
+			var listenerWg sync.WaitGroup
+			listenerWg.Add(1)
+			go func() {
+				defer listenerWg.Done()
+				catalogCache.StartInvalidationListener(listenerCtx)
+			}()
+			defer func() {
+				cancelListener()
+				listenerWg.Wait()
+			}()
 		}
 		listener, e := net.Listen("tcp", cfg.Address)
 		if e != nil {
@@ -193,7 +196,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
 			rep = &reports.Store{Pool: pool}
 		}
-		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, catalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
+		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, apiCatalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
 	case "worker":
 		if pool == nil || orderStore == nil {
 			logger.Info("worker_idle", "mode", "no_database")
@@ -340,6 +343,19 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	default:
 		return errors.New("unknown command")
 	}
+}
+
+func selectAPICatalogCache(hasPool bool, maxConns int32, cache httpapi.CatalogCacheProvider, logger *slog.Logger) (httpapi.CatalogCacheProvider, bool) {
+	if !hasPool {
+		return cache, false
+	}
+	if maxConns <= 1 {
+		if logger != nil {
+			logger.Warn("catalog_cache_disabled", "reason", "single_db_connection_pool")
+		}
+		return nil, false
+	}
+	return cache, true
 }
 
 func runRetentionSweep(ctx context.Context, orderStore interface {
