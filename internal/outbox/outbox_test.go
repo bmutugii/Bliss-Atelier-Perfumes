@@ -11,9 +11,43 @@ import (
 	"time"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
+
+type publishedMessage struct {
+	RoutingKey string
+	MessageID  string
+	Body       []byte
+}
+
+type fakePublisher struct {
+	down      bool
+	published []publishedMessage
+}
+
+func newFakePublisher() *fakePublisher {
+	return &fakePublisher{}
+}
+
+func (f *fakePublisher) Publish(_ context.Context, routingKey string, messageID string, body []byte) error {
+	if f.down {
+		return errors.New("publisher unavailable")
+	}
+	f.published = append(f.published, publishedMessage{RoutingKey: routingKey, MessageID: messageID, Body: body})
+	return nil
+}
+
+func (f *fakePublisher) GetPublished() []publishedMessage {
+	return f.published
+}
+
+func (f *fakePublisher) SetBrokerDown(down bool) {
+	f.down = down
+}
+
+func (f *fakePublisher) Close() error {
+	return nil
+}
 
 func TestToRoutingKey(t *testing.T) {
 	tests := []struct {
@@ -96,7 +130,7 @@ func (m *mockOutboxStore) MarkFailed(ctx context.Context, id, reason string, max
 }
 
 func TestBackgroundPublisher_LifecycleAndConfirms(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	payload, _ := json.Marshal(events.OrderCreatedPayload{
@@ -196,7 +230,7 @@ func TestBackgroundPublisher_LifecycleAndConfirms(t *testing.T) {
 }
 
 func TestBackgroundPublisher_BrokerOutage(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	ctx := context.Background()
@@ -219,7 +253,7 @@ func TestBackgroundPublisher_BrokerOutage(t *testing.T) {
 }
 
 func TestBackgroundPublisher_BacklogGaugeReflectsTotalBacklogOverBatchLimit(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	payload := json.RawMessage(`{"orderId":"ord-1"}`)
@@ -257,7 +291,7 @@ func TestBackgroundPublisher_BacklogGaugeReflectsTotalBacklogOverBatchLimit(t *t
 }
 
 func TestBackgroundPublisher_CountPendingErrorSetsUnavailableGauge(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	mockStore := &mockOutboxStore{
@@ -289,7 +323,7 @@ func TestBackgroundPublisher_CountPendingErrorSetsUnavailableGauge(t *testing.T)
 }
 
 func TestBackgroundPublisher_PostPublishCountPendingErrorSetsUnavailableGauge(t *testing.T) {
-	fakeProducer := messaging.NewFakeMessaging()
+	fakeProducer := newFakePublisher()
 	defer fakeProducer.Close()
 
 	payload := json.RawMessage(`{"orderId":"ord-post-count-err"}`)
