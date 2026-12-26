@@ -464,7 +464,7 @@ func TestRunbookDiagnosisAndRecovery_Drill(t *testing.T) {
 	// and repaired payload replay using controlledDLQFixture and worker.NotificationConsumer
 	// =========================================================================
 	t.Run("Queue_DLQ_Incident_Lifecycle", func(t *testing.T) {
-		runbookURL := "docs/runbooks/runbook-dlq-poison-messages.md"
+		runbookURL := "docs/runbooks/runbook-api-error-surge.md"
 		ctx := context.Background()
 
 		// Initialize controlled DLQ queue and store fixture
