@@ -1693,8 +1693,10 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]string{"status": "Bliss Atelier API running"})
 	})
-	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "alive"}) })
-	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+	liveHandler := func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, map[string]string{"status": "alive"})
+	}
+	readyHandler := func(w http.ResponseWriter, r *http.Request) {
 		if a.draining.Load() {
 			respond(w, 503, map[string]string{"status": "draining"})
 			return
@@ -1708,7 +1710,11 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 			}
 		}
 		respond(w, 200, map[string]string{"status": "ready"})
-	})
+	}
+	mux.HandleFunc("GET /health/live", liveHandler)
+	mux.HandleFunc("GET /api/health/live", liveHandler)
+	mux.HandleFunc("GET /health/ready", readyHandler)
+	mux.HandleFunc("GET /api/health/ready", readyHandler)
 
 	innerHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -1732,6 +1738,14 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 		MaxHeaderBytes:    16 << 10,
 	}
 	return a
+}
+
+func (a *API) Handler() http.Handler {
+	return a.server.Handler
+}
+
+func (a *API) SetDraining(draining bool) {
+	a.draining.Store(draining)
 }
 
 // Serve drains in-flight requests and closes remaining connections at the deadline.
