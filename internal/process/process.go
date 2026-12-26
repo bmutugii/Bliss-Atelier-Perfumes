@@ -281,13 +281,12 @@ func buildUnifiedHandler(apiHandler http.Handler, catalogStore httpapi.Catalog, 
 	mux := http.NewServeMux()
 	mux.Handle("GET /health/live", apiHandler)
 	mux.Handle("GET /health/ready", apiHandler)
-	mux.Handle("GET /metrics", apiHandler)
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/", web.Handler(catalogStore, seo))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/health/") || r.URL.Path == "/metrics" {
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/health/") {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		}
 		mux.ServeHTTP(w, r)
