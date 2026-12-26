@@ -108,8 +108,8 @@ Rotate secrets quarterly or immediately upon suspected exposure. Never reuse cre
 1. **PostgreSQL role credentials (`bliss_runtime`, `bliss_catalog`, `bliss_migrator`):**
    - Generate new 256-bit hex passwords.
    - Apply `ALTER ROLE <role> WITH PASSWORD '<new>';` in PostgreSQL.
-   - Update the mounted secret files (`runtime_password`, `runtime_url`, `catalog_password`, `catalog_url`, `migrator_password`, `migrator_url`).
-   - Recreate dependent containers (`docker compose -f compose.staging.yaml up -d --force-recreate --wait api frontend`).
+   - Update the mounted secret files (`runtime_password`, `runtime_url`, `catalog_password`, `migrator_password`, `migrator_url`).
+   - Recreate dependent containers (`docker compose -f compose.staging.yaml up -d --force-recreate --wait app proxy`).
    - Verify old password fails authentication and `/api/health/ready` returns `200`.
 2. **Application & provider secrets (`GO_NCBA_*`, `GO_GOOGLE_CLIENT_SECRET`, `BLISS_BACKUP_KEY_FILE`):**
-   - Provision the new credential in the provider console alongside the old one when supported, update the secret store, roll `api`/`worker`, verify `/api/health/ready` and callback validation, then revoke the old credential.
+   - Provision the new credential in the provider console alongside the old one when supported, update the secret store, roll `app`, verify `/api/health/ready` and callback validation, then revoke the old credential.
