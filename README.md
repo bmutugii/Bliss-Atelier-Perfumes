@@ -8,7 +8,7 @@ The repository is organized as an idiomatic full-stack Go modular monolith:
 
 - **Repository Root**: Standard Go module (`github.com/dev-bramwel/Bliss-Atelier-Perfumes`) with top-level `Dockerfile`, `compose.yaml`, and `Makefile`.
 - **`cmd/`**: Entrypoints for the unified application and operational CLI utilities:
-  - `cmd/app`: Unified Go application binary serving Templ SSR pages (`/`), `/api/` HTTP routes, `/health/*` + `/metrics`, in-process background workers (outbox dispatch, reservation expiry, payment reconciliation, retention sweeps), and the `probe` healthcheck subcommand.
+  - `cmd/app`: Unified Go application binary serving Templ SSR pages (`/`), `/api/` HTTP routes, `/health/live` + `/health/ready`, in-process background workers (outbox dispatch, reservation expiry, payment reconciliation, retention sweeps), and the `probe` healthcheck subcommand.
   - `cmd/migrate`: Transactional SQL schema migration runner.
   - `cmd/devstack`: Local development bootstrap, secret generation, and image layer auditing.
   - `cmd/fakeprovider`: Deterministic local payment fixture for M-Pesa STK simulations.
