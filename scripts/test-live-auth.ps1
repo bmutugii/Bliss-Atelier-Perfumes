@@ -179,15 +179,13 @@ if ($ownerAudit.Json.audit_logs.Count -eq 0) { throw "Expected audit log entries
 $employeeAuditForbidden = Invoke-Api -Method "GET" -Path "/api/admin/audit-logs" -AuthContext $employeeAuth -ExpectedStatuses @(403)
 Write-Host "  -> Employee correctly rejected from audit logs (403 Forbidden)" -ForegroundColor Green
 
-# --- STEP 6: Session Revocation & Redis Eviction ---
-Write-Host "`n[STEP 6] Testing Session Revocation & Redis Cache Eviction..." -ForegroundColor Cyan
+Write-Host "`n[STEP 6] Testing Session Revocation..." -ForegroundColor Cyan
 Write-Host "  -> Owner deactivating Employee account..."
 Invoke-Api -Method "POST" -Path "/api/admin/users/$($employeeAuth.User.id)/status" -AuthContext $ownerAuth -Body @{ is_active = $false } -ExpectedStatuses @(200) | Out-Null
-Write-Host "  -> Employee deactivated. Now testing immediate session eviction..."
+Write-Host "  -> Employee deactivated. Now testing immediate session revocation..."
 
-# Employee request must immediately fail with 401 Unauthorized even if session was cached in Redis
 $evictedResp = Invoke-Api -Method "GET" -Path "/api/auth/me" -AuthContext $employeeAuth -ExpectedStatuses @(401)
-Write-Host "  -> Employee session successfully evicted from Redis and DB! (Status 401: $($evictedResp.Json.error))" -ForegroundColor Green
+Write-Host "  -> Employee session immediately revoked in DB! (Status 401: $($evictedResp.Json.error))" -ForegroundColor Green
 
 # Reactivate Employee
 Invoke-Api -Method "POST" -Path "/api/admin/users/$($employeeAuth.User.id)/status" -AuthContext $ownerAuth -Body @{ is_active = $true } -ExpectedStatuses @(200) | Out-Null
