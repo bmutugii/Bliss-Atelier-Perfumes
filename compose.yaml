@@ -150,32 +150,6 @@ services:
       timeout: 4s
       retries: 15
 
-  rabbitmq:
-    image: rabbitmq:3-alpine
-    profiles: ["observability"]
-    user: "100:101"
-    entrypoint: ["/bin/sh", "/usr/local/bin/bliss-rabbitmq-entrypoint.sh"]
-    command: ["rabbitmq-server"]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    pids_limit: 1024
-    mem_limit: 512m
-    cpus: 1.0
-    networks: [private]
-    environment:
-      RABBITMQ_DEFAULT_USER: bliss
-    secrets: [rabbitmq_password]
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-      - ./infra/observability/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
-      - ./infra/observability/rabbitmq/entrypoint.sh:/usr/local/bin/bliss-rabbitmq-entrypoint.sh:ro
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 5s
-      timeout: 10s
-      retries: 24
-      start_period: 10s
-
   worker:
     <<: *app
     profiles: ["observability"]
@@ -187,46 +161,15 @@ services:
       GO_IO_TIMEOUT: 15s
       GO_DB_MAX_CONNECTIONS: "4"
       GO_REDIS_URL: "redis://redis:6379/0"
-      GO_RABBITMQ_URL_FILE: /run/secrets/rabbitmq_url
-      GO_KAFKA_BROKERS: "redpanda:9092"
-      GO_KAFKA_TOPIC: "bliss.analytics.events.v1"
-      GO_KAFKA_CONSUMER_GROUP: "bliss-analytics-consumer"
-      GO_KAFKA_RETENTION_MS: "7776000000"
-    secrets: [runtime_url, rabbitmq_url]
+    secrets: [runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }
       fake-provider: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: [CMD, /app/probe, "http://127.0.0.1:5002/health/live"]
       interval: 3s
       timeout: 4s
       retries: 15
-
-  redpanda:
-    image: redpandadata/redpanda:v24.2.11
-    profiles: ["observability"]
-    command:
-      - redpanda
-      - start
-      - --overprovisioned
-      - --smp=1
-      - --memory=256M
-      - --reserve-memory=0M
-      - --node-id=0
-      - --check=false
-      - --kafka-addr=internal://0.0.0.0:9092
-      - --advertise-kafka-addr=internal://redpanda:9092
-    volumes:
-      - redpanda_data:/var/lib/redpanda/data
-    networks: [private]
-    mem_limit: 512m
-    cpus: 1.0
-    healthcheck:
-      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
 
 networks:
   edge: {}
@@ -234,8 +177,6 @@ networks:
     internal: true
 volumes:
   database: {}
-  rabbitmq_data: {}
-  redpanda_data: {}
 secrets:
   admin_password:
     file: ${BLISS_SECRET_DIR:-./.local/dev}/admin_password
@@ -251,7 +192,3 @@ secrets:
     file: ${BLISS_SECRET_DIR:-./.local/dev}/runtime_url
   catalog_url:
     file: ${BLISS_SECRET_DIR:-./.local/dev}/catalog_url
-  rabbitmq_password:
-    file: ${BLISS_SECRET_DIR:-./.local/dev}/rabbitmq_password
-  rabbitmq_url:
-    file: ${BLISS_SECRET_DIR:-./.local/dev}/rabbitmq_url
