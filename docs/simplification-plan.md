@@ -1,6 +1,6 @@
 # Architecture Simplification Plan
 
-Status: In Progress (Slices A, B & C complete)  
+Status: Complete (Slices A, B, C & D complete)  
 Scope: Reduce Bliss Atelier Perfumes to a maintainable **storefront + management platform** without losing payment, inventory, or security correctness.
 
 ## 1. Why simplify
@@ -31,7 +31,7 @@ Do **not** remove or weaken:
 1. **Preserve `schema-v17.json` tables during code removal:** `RuntimeReady` verifies exact byte-for-byte JSON equality against `schema-v17.json` for all 34 tables (including `outbox_event`, `inbox_message`, `analytics_consumer_*`). Stop using Kafka/RabbitMQ/Redis in Go without dropping tables until an intentional `v18` migration is cut and snapshotted.
 2. **Keep CI gates synchronized in each slice:** `.github/workflows/docker-core.yaml`, `pr-checks.yaml`, `release-promote.yaml`, and `scripts/Test-DockerCore.ps1` explicitly assert container names, binaries, and health probes. Update affected CI checks in the same PR as each removal.
 3. **Preserve `testdata/legacy/` SQL archive:** `internal/migration/migration_test.go` verifies the immutable baseline checksum against `testdata/legacy/prisma/migrations/20261006120000_init/migration.sql`. Remove root `legacy/`, never `testdata/legacy/`.
-4. **Decide DB role consolidation explicitly in Slice D:** When collapsing `cmd/web` (`bliss_catalog` read-only pool) and `cmd/api` (`bliss_runtime` pool), either unify on `bliss_runtime` or retain a dedicated read-only catalog pool intentionally.
+4. **DB role consolidation (resolved in Slice D):** The unified `cmd/app` binary connects via a single `bliss_runtime` pool (no duplicate `bliss_catalog` read-only pool in the runtime container), while PostgreSQL continues provisioning least-privilege `bliss_catalog` for read-only tooling and persisted-volume compatibility.
 
 ## 4. Risk-Ordered Execution Slices
 
@@ -53,10 +53,10 @@ Do **not** remove or weaken:
 - Removed `internal/telemetry/responder.go`, `responder_test.go`, `drill_test.go`, `recovery_drill_test.go`, `cmd/devstack` responder subcommand / `drill_responder_token`, and `docs/runbooks/runbook-dlq-poison-messages.md`; kept structured `log/slog` logging and `/health/live` + `/health/ready`.
 - Dropped `github.com/redis/go-redis/v9` via `go mod tidy`.
 
-### Slice D — Collapse `cmd/web`, `cmd/api`, and `cmd/worker` (+ `cmd/probe`) into One Binary
-- Mount `httpapi` routes under `/api/` and `web.Handler` under `/` in a single Go binary, removing the reverse proxy and duplicate DB pool.
-- Move background reconciliation/outbox/retention loops into bounded, gracefully-shut-down goroutines inside the single app process.
-- Simplify `Dockerfile`, `compose.yaml` (`db` + `app` + `fake-provider`), `compose.staging.yaml`, and CI scripts.
+### Slice D — Collapse `cmd/web`, `cmd/api`, and `cmd/worker` (+ `cmd/probe`) into One Binary *(Completed)*
+- Created unified `cmd/app` binary mounting `/api/` routes (`internal/httpapi`), Templ SSR + static assets (`web.Handler`), `/health/live`, `/health/ready`, `/metrics`, and a built-in `probe` healthcheck subcommand; removed `cmd/web`, `cmd/api`, `cmd/worker`, and `cmd/probe`.
+- Moved background reconciliation, reservation expiry, quote expiry, outbox dispatch, analytics backfill, and retention sweeps into bounded, gracefully-shut-down goroutines inside `cmd/app` (`internal/process`).
+- Simplified `Dockerfile`, `compose.yaml` (`db`, `migrate`, `app`, `fake-provider`), `compose.staging.yaml` (`db`, `migrate`, `app`, `proxy`), `infra/docker/Caddyfile`, `Makefile`, CI workflows, and verification scripts to build and scan a single `bliss-app` image alongside `bliss-postgres`.
 
 ## 5. Exit Criteria
 
