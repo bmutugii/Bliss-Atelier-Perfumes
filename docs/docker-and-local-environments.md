@@ -1,16 +1,16 @@
 # Docker configuration and local environments
 
-Status: the [R07 core stack and runnable setup](docker-core.md) implements the frontend/API/PostgreSQL, migration, worker, and fake-provider stack in `compose.yaml`. Redis, RabbitMQ, Kafka, and Prometheus/Grafana overlays were retired in Slices A–C of [simplification-plan.md](simplification-plan.md). See [local evidence](evidence/r07-docker-core.md).
+Status: the [R07 core stack and runnable setup](docker-core.md) implements the unified Go `app`, PostgreSQL (`db`), one-shot `migrate`, and `fake-provider` stack in `compose.yaml`. Redis, RabbitMQ, Kafka, Prometheus/Grafana overlays, and separate `api`/`frontend`/`worker` containers were retired in Slices A–D of [simplification-plan.md](simplification-plan.md). See [local evidence](evidence/r07-docker-core.md).
 
 ## Configuration files
 
 | File                    | Responsibility                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------ |
-| `Dockerfile`            | Multi-stage Go compilation and non-root scratch runtime (`api`, `web`, `worker`, `migrate`, `devstack`, `fakeprovider`, `probe`, `stock`) |
+| `Dockerfile`            | Multi-stage Go compilation and non-root scratch runtime (`app`, `migrate`, `devstack`, `fakeprovider`, `stock`) |
 | `.dockerignore`         | Root build-context allowlist excluding environment files, keys and local credentials |
-| `cmd/web/main.go`       | Same-origin Templ SSR storefront and fixed-upstream `/api/` proxy                    |
-| `compose.yaml`          | Core frontend/API/PostgreSQL/fake-provider development environment (plus `observability` worker profile) |
-| `compose.staging.yaml`  | Digest-pinned staging topology with PostgreSQL, API, frontend, and Caddy HTTPS proxy |
+| `cmd/app/main.go`       | Unified Go entrypoint serving Templ SSR (`/`), `/api/`, `/health/*`, `/metrics`, background workers, and `probe` |
+| `compose.yaml`          | Core unified `app` + PostgreSQL + `migrate` + `fake-provider` development environment |
+| `compose.staging.yaml`  | Digest-pinned staging topology with PostgreSQL, `migrate`, unified `app`, and Caddy HTTPS proxy |
 | `.env.example`          | Root Compose non-secret placeholders; never real credentials                         |
 
 Final paths follow implementation decisions, with docs updated together. Browser uses public frontend origin; API connects to service DNS names internally. `localhost` inside a container is that container. Callback URLs must be publicly reachable HTTPS for sandbox/provider checks; a local service name is not a public callback endpoint.
@@ -23,7 +23,7 @@ Exclude secrets from build context and layers. No latest tags; record reviewed i
 
 ## Compose service contract
 
-Core services: frontend, API, Postgres and a one-shot migration service. Readiness depends on actual DB/schema availability; process startup ordering alone is insufficient. API liveness stays independent of external provider. Seed only synthetic/dev data through an explicit command.
+Core services: unified `app`, PostgreSQL (`db`), one-shot `migrate`, and local `fake-provider`. Readiness depends on actual DB/schema availability; process startup ordering alone is insufficient. Liveness stays independent of external provider. Seed only synthetic/dev data through an explicit command.
 
 Infrastructure: PostgreSQL is the sole stateful dependency (Redis, RabbitMQ, and Kafka were removed in Slices B–C). Catalog caching uses an in-process TTL cache synchronized across processes via PostgreSQL `LISTEN`/`NOTIFY`, rate limiting runs in-memory per IP/route, and transactional outbox events dispatch in-process with durable deduplication and dead-letter tracking in PostgreSQL.
 
