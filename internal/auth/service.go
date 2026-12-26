@@ -2,15 +2,12 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/rediscache"
 )
 
 // Service errors.
@@ -31,16 +28,13 @@ var (
 type Service struct {
 	store               Store
 	verifier            OIDCVerifier
-	redisClient         *rediscache.Client
 	bootstrapOwnerEmail string
 }
 
-// NewService constructs an auth Service.
-func NewService(store Store, verifier OIDCVerifier, redisClient *rediscache.Client) *Service {
+func NewService(store Store, verifier OIDCVerifier) *Service {
 	return &Service{
-		store:       store,
-		verifier:    verifier,
-		redisClient: redisClient,
+		store:    store,
+		verifier: verifier,
 	}
 }
 
@@ -200,10 +194,6 @@ func (s *Service) CompleteLogin(ctx context.Context, state string, code string, 
 		return nil, nil, "", "", "", fmt.Errorf("failed to create session: %w", err)
 	}
 
-	// Cache session in Redis if available
-	s.cacheSession(ctx, session.TokenHash, user, &session)
-
-	// Audit login for staff members
 	if IsStaff(user.Role) {
 		_ = s.store.RecordAuditLog(ctx, AuditLogEntry{
 			UserID:     &user.ID,
@@ -226,44 +216,12 @@ func (s *Service) CompleteLogin(ctx context.Context, state string, code string, 
 	return user, &session, rawToken, csrfToken, returnURL, nil
 }
 
-// ValidateSession verifies token against PostgreSQL (with Redis acceleration) and slides inactivity.
-// Fail-Closed: DB failure denies access; stale Redis cache never authorizes if DB validation fails.
 func (s *Service) ValidateSession(ctx context.Context, rawToken string, ip string) (*UserSession, *User, error) {
 	if rawToken == "" {
 		return nil, nil, ErrSessionNotFound
 	}
 	tokenHash := HashToken(rawToken)
 
-	// Fast path: check Redis cache
-	if cachedSes, cachedUser := s.getCachedSession(ctx, tokenHash); cachedSes != nil && cachedUser != nil {
-		// Verify cached validity
-		now := time.Now()
-		if cachedSes.IsRevoked || !cachedUser.IsActive {
-			s.evictCachedSession(ctx, tokenHash)
-			return nil, nil, ErrSessionNotFound
-		}
-		if now.After(cachedSes.ExpiresAt) || now.After(cachedSes.MaxExpiresAt) {
-			s.evictCachedSession(ctx, tokenHash)
-			return nil, nil, ErrSessionExpired
-		}
-
-		// Revalidate against authoritative DB to verify session revocation, user status, and authoritative expiry
-		authoritativeSes, authoritativeUser, err := s.store.GetSessionByTokenHash(ctx, tokenHash)
-		if err != nil || authoritativeSes == nil || authoritativeUser == nil || authoritativeSes.IsRevoked || !authoritativeUser.IsActive || authoritativeUser.Role != cachedUser.Role {
-			s.evictCachedSession(ctx, tokenHash)
-			return nil, nil, ErrSessionNotFound
-		}
-		if now.After(authoritativeSes.ExpiresAt) || now.After(authoritativeSes.MaxExpiresAt) {
-			s.evictCachedSession(ctx, tokenHash)
-			return nil, nil, ErrSessionExpired
-		}
-
-		// Redis hit is valid; update sliding expiration in DB and Redis
-		s.slideExpiration(ctx, cachedSes, authoritativeUser, tokenHash, now)
-		return cachedSes, authoritativeUser, nil
-	}
-
-	// Authoritative DB path (Fail-Closed: DB error aborts request)
 	ses, user, err := s.store.GetSessionByTokenHash(ctx, tokenHash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("session lookup failed: %w", err)
@@ -281,7 +239,6 @@ func (s *Service) ValidateSession(ctx context.Context, rawToken string, ip strin
 		return nil, nil, ErrSessionExpired
 	}
 
-	// Slide inactivity expiry
 	s.slideExpiration(ctx, ses, user, tokenHash, now)
 	return ses, user, nil
 }
@@ -302,35 +259,23 @@ func (s *Service) slideExpiration(ctx context.Context, ses *UserSession, user *U
 	ses.ExpiresAt = newExpiresAt
 	ses.LastSeenAt = now
 
-	// Authoritative DB touch must succeed before refreshing Redis cache (Fail-Closed)
-	if err := s.store.TouchSession(ctx, tokenHash, newExpiresAt); err == nil {
-		s.cacheSession(ctx, tokenHash, user, ses)
-	}
+	_ = s.store.TouchSession(ctx, tokenHash, newExpiresAt)
 }
 
-// RevokeSession explicitly logs out the current session.
 func (s *Service) RevokeSession(ctx context.Context, rawToken string) error {
 	if rawToken == "" {
 		return nil
 	}
 	tokenHash := HashToken(rawToken)
-	s.evictCachedSession(ctx, tokenHash)
 	return s.store.RevokeSessionByTokenHash(ctx, tokenHash)
 }
 
-// RevokeAllUserSessions invalidates all active sessions for a user across all devices.
 func (s *Service) RevokeAllUserSessions(ctx context.Context, userID string) error {
 	if userID == "" {
 		return nil
 	}
-	revokedHashes, err := s.store.RevokeSessionsByUserID(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, h := range revokedHashes {
-		s.evictCachedSession(ctx, h)
-	}
-	return nil
+	_, err := s.store.RevokeSessionsByUserID(ctx, userID)
+	return err
 }
 
 // UpdateUserRole enforces Downward Isolation & Upward Visibility when modifying user roles.
@@ -369,16 +314,8 @@ func (s *Service) UpdateUserRole(ctx context.Context, actor *User, targetUserID 
 		},
 	}
 
-	// Update role, revoke sessions, and record audit atomically with active owner row-lock if demoting an active owner
-	revokedHashes, err := s.store.UpdateUserRoleAndRevokeSessions(ctx, targetUserID, newRole, audit)
-	if err != nil {
-		return err
-	}
-	for _, h := range revokedHashes {
-		s.evictCachedSession(ctx, h)
-	}
-
-	return nil
+	_, err = s.store.UpdateUserRoleAndRevokeSessions(ctx, targetUserID, newRole, audit)
+	return err
 }
 
 // UpdateUserStatus updates an account's active status and revokes sessions on deactivation.
@@ -414,14 +351,8 @@ func (s *Service) UpdateUserStatus(ctx context.Context, actor *User, targetUserI
 			},
 		}
 
-		revokedHashes, err := s.store.DeactivateUserAndRevokeSessions(ctx, targetUserID, actor.Role, actor.ID == targetUserID, audit)
-		if err != nil {
-			return err
-		}
-		for _, h := range revokedHashes {
-			s.evictCachedSession(ctx, h)
-		}
-		return nil
+		_, err = s.store.DeactivateUserAndRevokeSessions(ctx, targetUserID, actor.Role, actor.ID == targetUserID, audit)
+		return err
 	}
 
 	audit := &AuditLogEntry{
@@ -459,14 +390,8 @@ func (s *Service) UpdateUserPermissions(ctx context.Context, actor *User, target
 		},
 	}
 
-	sessionHashes, err := s.store.UpdateUserPermissions(ctx, actor.ID, targetUserID, canManageInventory, audit)
-	if err != nil {
-		return err
-	}
-	for _, h := range sessionHashes {
-		s.evictCachedSession(ctx, h)
-	}
-	return nil
+	_, err := s.store.UpdateUserPermissions(ctx, actor.ID, targetUserID, canManageInventory, audit)
+	return err
 }
 
 // DeactivateSelf allows an authenticated user to deactivate their own account, revoking all active sessions.
@@ -489,17 +414,8 @@ func (s *Service) DeactivateSelf(ctx context.Context, actor *User, ip string) er
 		},
 	}
 
-	// Atomically verify owner availability (with row-lock), deactivate user, revoke sessions, and record audit
-	revokedHashes, err := s.store.DeactivateUserAndRevokeSessions(ctx, actor.ID, actor.Role, true, audit)
-	if err != nil {
-		return err
-	}
-
-	for _, h := range revokedHashes {
-		s.evictCachedSession(ctx, h)
-	}
-
-	return nil
+	_, err := s.store.DeactivateUserAndRevokeSessions(ctx, actor.ID, actor.Role, true, audit)
+	return err
 }
 
 // ListUsers retrieves users respecting Downward Isolation.
@@ -574,14 +490,9 @@ func (s *Service) BootstrapInitialOwner(ctx context.Context, targetEmail string)
 		return false, fmt.Errorf("failed to promote initial owner: %w", err)
 	}
 
-	// Invalidate previous sessions; if revocation fails, rollback promotion to avoid elevating unrevoked sessions
-	revokedHashes, err := s.store.RevokeSessionsByUserID(ctx, targetUser.ID)
-	if err != nil {
+	if _, err := s.store.RevokeSessionsByUserID(ctx, targetUser.ID); err != nil {
 		_ = s.store.UpdateUserRole(ctx, targetUser.ID, RoleCustomer)
 		return false, fmt.Errorf("failed to revoke previous sessions for bootstrap target: %w", err)
-	}
-	for _, h := range revokedHashes {
-		s.evictCachedSession(ctx, h)
 	}
 
 	// Record immutable audit entry
@@ -601,60 +512,8 @@ func (s *Service) BootstrapInitialOwner(ctx context.Context, targetEmail string)
 	return true, nil
 }
 
-// Redis session cache helpers
-type cachedSessionData struct {
-	Session    UserSession `json:"session"`
-	CSRFSecret string      `json:"csrf_secret"`
-	TokenHash  string      `json:"token_hash"`
-	User       User        `json:"user"`
-}
-
-func (s *Service) cacheSession(ctx context.Context, tokenHash string, user *User, ses *UserSession) {
-	if s.redisClient == nil || s.redisClient.Underlying() == nil {
-		return
-	}
-	data := cachedSessionData{
-		Session:    *ses,
-		CSRFSecret: ses.CSRFSecret,
-		TokenHash:  ses.TokenHash,
-		User:       *user,
-	}
-	bytes, err := json.Marshal(data)
-	if err != nil {
-		return
-	}
-	ttl := time.Until(ses.ExpiresAt)
-	if ttl <= 0 {
-		return
-	}
-	_ = s.redisClient.Underlying().Set(ctx, "session:"+tokenHash, bytes, ttl).Err()
-}
-
-func (s *Service) getCachedSession(ctx context.Context, tokenHash string) (*UserSession, *User) {
-	if s.redisClient == nil || s.redisClient.Underlying() == nil {
-		return nil, nil
-	}
-	val, err := s.redisClient.Underlying().Get(ctx, "session:"+tokenHash).Result()
-	if err != nil {
-		return nil, nil
-	}
-	var data cachedSessionData
-	if err := json.Unmarshal([]byte(val), &data); err != nil {
-		return nil, nil
-	}
-	data.Session.CSRFSecret = data.CSRFSecret
-	data.Session.TokenHash = data.TokenHash
-	return &data.Session, &data.User
-}
-
-func (s *Service) evictCachedSession(ctx context.Context, tokenHash string) {
-	if s.redisClient == nil || s.redisClient.Underlying() == nil {
-		return
-	}
-	_ = s.redisClient.Underlying().Del(ctx, "session:"+tokenHash).Err()
-}
-
 func (s *Service) UpdateProfileName(ctx context.Context, userID string, name string, tokenHash string) (*User, error) {
+	_ = tokenHash
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" || utf8.RuneCountInString(trimmed) > 120 {
 		return nil, ErrInvalidDisplayName
@@ -665,12 +524,5 @@ func (s *Service) UpdateProfileName(ctx context.Context, userID string, name str
 	if !ok {
 		return nil, errors.New("profile updates are unavailable")
 	}
-	updated, err := updater.UpdateUserName(ctx, userID, trimmed)
-	if err != nil {
-		return nil, err
-	}
-	if updated != nil && tokenHash != "" {
-		s.evictCachedSession(ctx, tokenHash)
-	}
-	return updated, nil
+	return updater.UpdateUserName(ctx, userID, trimmed)
 }
