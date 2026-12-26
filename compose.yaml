@@ -1,7 +1,7 @@
 name: ${COMPOSE_PROJECT_NAME:-bliss}
 
 x-app: &app
-  image: bliss-backend:${BLISS_IMAGE_TAG:-local}
+  image: bliss-app:${BLISS_IMAGE_TAG:-local}
   build:
     context: .
     dockerfile: Dockerfile
@@ -63,12 +63,13 @@ services:
       db: { condition: service_healthy }
     restart: "no"
 
-  api:
+  app:
     <<: *app
     networks: [edge, private]
+    ports: ["127.0.0.1:${BLISS_HTTP_PORT:-8080}:8080"]
     environment:
       BLISS_LOCAL_DEV: "1"
-      GO_HTTP_ADDR: 0.0.0.0:5001
+      GO_HTTP_ADDR: 0.0.0.0:8080
       GO_DATABASE_URL_FILE: /run/secrets/runtime_url
       GO_REQUIRE_SCHEMA: "true"
       GO_IO_TIMEOUT: 15s
@@ -79,12 +80,14 @@ services:
       GO_GOOGLE_CLIENT_SECRET: ${GO_GOOGLE_CLIENT_SECRET:-}
       GO_GOOGLE_REDIRECT_URL: ${GO_GOOGLE_REDIRECT_URL:-http://localhost:8080/api/auth/google/callback}
       GO_BOOTSTRAP_OWNER_EMAIL: ${GO_BOOTSTRAP_OWNER_EMAIL:-owner@blissatelier.com}
+      GO_PUBLIC_SITE_URL: ${GO_PUBLIC_SITE_URL:-}
+      GO_SEO_INDEXING_ENABLED: ${GO_SEO_INDEXING_ENABLED:-false}
     secrets: [runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }
       fake-provider: { condition: service_healthy }
     healthcheck:
-      test: [CMD, /app/probe, "http://127.0.0.1:5001/health/ready"]
+      test: [CMD, /app/app, probe, "http://127.0.0.1:8080/api/health/ready"]
       interval: 3s
       timeout: 4s
       retries: 15
@@ -93,50 +96,7 @@ services:
     <<: *app
     entrypoint: [/app/fakeprovider]
     healthcheck:
-      test: [CMD, /app/probe, "http://127.0.0.1:8090/health/live"]
-      interval: 3s
-      timeout: 4s
-      retries: 15
-
-  frontend:
-    <<: *app
-    image: bliss-frontend:${BLISS_IMAGE_TAG:-local}
-    entrypoint: ["/app/web"]
-    environment:
-      GO_HTTP_ADDR: 0.0.0.0:8080
-      GO_DATABASE_URL_FILE: /run/secrets/catalog_url
-      GO_REQUIRE_SCHEMA: "false"
-      GO_IO_TIMEOUT: 15s
-      GO_DB_MAX_CONNECTIONS: "8"
-      GO_PUBLIC_SITE_URL: ${GO_PUBLIC_SITE_URL:-}
-      GO_SEO_INDEXING_ENABLED: ${GO_SEO_INDEXING_ENABLED:-false}
-    ports: ["127.0.0.1:${BLISS_HTTP_PORT:-8080}:8080"]
-    networks: [edge, private]
-    secrets: [catalog_url]
-    depends_on:
-      api: { condition: service_healthy }
-    healthcheck:
-      test: [CMD, /app/probe, "http://127.0.0.1:8080/api/health/ready"]
-      interval: 3s
-      timeout: 4s
-      retries: 15
-
-  worker:
-    <<: *app
-    profiles: ["observability"]
-    entrypoint: [/app/worker]
-    environment:
-      GO_WORKER_METRICS_ADDR: 0.0.0.0:5002
-      GO_DATABASE_URL_FILE: /run/secrets/runtime_url
-      GO_REQUIRE_SCHEMA: "true"
-      GO_IO_TIMEOUT: 15s
-      GO_DB_MAX_CONNECTIONS: "4"
-    secrets: [runtime_url]
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-      fake-provider: { condition: service_healthy }
-    healthcheck:
-      test: [CMD, /app/probe, "http://127.0.0.1:5002/health/live"]
+      test: [CMD, /app/app, probe, "http://127.0.0.1:8090/health/live"]
       interval: 3s
       timeout: 4s
       retries: 15
@@ -160,5 +120,3 @@ secrets:
     file: ${BLISS_SECRET_DIR:-./.local/dev}/migrator_url
   runtime_url:
     file: ${BLISS_SECRET_DIR:-./.local/dev}/runtime_url
-  catalog_url:
-    file: ${BLISS_SECRET_DIR:-./.local/dev}/catalog_url
