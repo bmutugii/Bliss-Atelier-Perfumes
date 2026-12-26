@@ -61,34 +61,6 @@ services:
       db: { condition: service_healthy }
     restart: "no"
 
-  redis:
-    image: redis:7-alpine
-    user: "999:999"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    pids_limit: 64
-    mem_limit: 128m
-    cpus: 0.5
-    networks: [private]
-    command:
-      [
-        "redis-server",
-        "--save",
-        "",
-        "--appendonly",
-        "no",
-        "--maxmemory",
-        "64mb",
-        "--maxmemory-policy",
-        "volatile-lru",
-      ]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-
   api:
     <<: *app
     networks: [edge, private]
@@ -99,7 +71,6 @@ services:
       GO_IO_TIMEOUT: 15s
       GO_DB_MAX_CONNECTIONS: "16"
       GO_TRUSTED_PROXIES: ${GO_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
-      GO_REDIS_URL: "redis://redis:6379/0"
       GO_GOOGLE_CLIENT_ID: ${GO_GOOGLE_CLIENT_ID:-}
       GO_GOOGLE_CLIENT_SECRET: ${GO_GOOGLE_CLIENT_SECRET:-}
       GO_GOOGLE_REDIRECT_URL: ${GO_GOOGLE_REDIRECT_URL:-}
@@ -115,7 +86,6 @@ services:
     secrets: [runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }
-      redis: { condition: service_healthy }
     healthcheck:
       test: [CMD, /app/probe, "http://127.0.0.1:5001/health/ready"]
       interval: 3s
