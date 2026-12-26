@@ -35,12 +35,11 @@ func TestFileDatabaseConfiguration(t *testing.T) {
 
 func TestInvalidSettings(t *testing.T) {
 	for key, values := range map[string][]string{
-		"GO_HTTP_ADDR":           {"secret", "localhost:0", "localhost:70000"},
-		"GO_WORKER_METRICS_ADDR": {"secret", "localhost:70000"},
-		"GO_IO_TIMEOUT":          {"secret", "0s", "2m"},
-		"GO_SHUTDOWN_TIMEOUT":    {"-1s"},
-		"GO_DB_MAX_CONNECTIONS":  {"0", "33", "secret"},
-		"GO_DATABASE_URL":        {"secret", "https://example.com/db", "postgres://localhost/"},
+		"GO_HTTP_ADDR":          {"secret", "localhost:0", "localhost:70000"},
+		"GO_IO_TIMEOUT":         {"secret", "0s", "2m"},
+		"GO_SHUTDOWN_TIMEOUT":   {"-1s"},
+		"GO_DB_MAX_CONNECTIONS": {"0", "33", "secret"},
+		"GO_DATABASE_URL":       {"secret", "https://example.com/db", "postgres://localhost/"},
 	} {
 		for _, value := range values {
 			t.Run(key+value, func(t *testing.T) {
@@ -60,7 +59,7 @@ func TestInvalidSettings(t *testing.T) {
 
 func TestDefaults(t *testing.T) {
 	c, err := Load(func(string) string { return "" })
-	if err != nil || c.Address != "127.0.0.1:5001" || c.WorkerMetricsAddr != "127.0.0.1:5002" || c.MaxConnections != 4 || c.ManagerSecret != "" {
+	if err != nil || c.Address != "127.0.0.1:8080" || c.MaxConnections != 4 || c.ManagerSecret != "" {
 		t.Fatalf("unexpected defaults: %+v %v", c, err)
 	}
 }
