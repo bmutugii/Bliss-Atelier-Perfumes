@@ -106,7 +106,7 @@ jobs:
             echo "Manifest commit/status mismatch: commit=$actual_commit status=$actual_status"
             exit 1
           fi
-          for svc in backend frontend postgres; do
+          for svc in app postgres; do
             archive=$(jq -r --arg s "$svc" '.images[] | select(.service==$s) | .archive' "$manifest")
             expected_sha=$(jq -r --arg s "$svc" '.images[] | select(.service==$s) | .sha256' "$manifest")
             expected_id=$(jq -r --arg s "$svc" '.images[] | select(.service==$s) | .imageId' "$manifest")
@@ -137,7 +137,7 @@ jobs:
           owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
           short_sha=$(echo "$INPUT_SOURCE_COMMIT" | cut -c1-12)
           mkdir -p .local/promote-out
-          for svc in backend frontend postgres; do
+          for svc in app postgres; do
             src_id=$(jq -r --arg s "$svc" '.images[] | select(.service==$s) | .imageId' .local/promote-in/build-manifest.json)
             dest="ghcr.io/$owner/bliss-$svc"
             docker tag "$src_id" "$dest:$short_sha"
@@ -155,18 +155,11 @@ jobs:
             --arg runId "$INPUT_RUN_ID" \
             '{sourceCommit:$commit,sourceRunId:$runId,promotedAt:(now|todate)}' > .local/promote-out/promotion-record.json
 
-      - name: Attest backend image provenance
+      - name: Attest app image provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/bliss-backend
-          subject-digest: ${{ steps.push.outputs.backend_digest }}
-          push-to-registry: true
-
-      - name: Attest frontend image provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/bliss-frontend
-          subject-digest: ${{ steps.push.outputs.frontend_digest }}
+          subject-name: ghcr.io/${{ github.repository_owner }}/bliss-app
+          subject-digest: ${{ steps.push.outputs.app_digest }}
           push-to-registry: true
 
       - name: Attest postgres image provenance
