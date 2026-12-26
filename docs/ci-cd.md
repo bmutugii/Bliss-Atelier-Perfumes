@@ -15,9 +15,9 @@ Required jobs:
 3. Frontend HTML/JS checks, browser smoke and accessibility automation using pinned development dependencies. Node is allowed for tooling only.
 4. OpenAPI/event schema checks and reproducible generated-file drift check if generators are used.
 5. Secret, Go vulnerability and dependency/image scans. Critical findings need remediation or documented severity assessment; never blanket-ignore scanner output.
-6. Build Go runtime and frontend images without pushing on untrusted PRs. Full broker tests can be a separate job/profile; core payment gates remain required.
+6. Build Go runtime and frontend images without pushing on untrusted PRs. Outbox/worker delivery and core payment gates remain required.
 
-Nightly/main validation adds Kafka/RabbitMQ delivery/replay, full browser scenarios, load/soak and recovery exercises. Record which checks actually ran; no skipped infrastructure job counts as verified infrastructure.
+Nightly/main validation adds outbox/inbox replay, full browser scenarios, load/soak and recovery exercises. Record which checks actually ran; no skipped infrastructure job counts as verified infrastructure.
 
 ## Release pipeline
 
