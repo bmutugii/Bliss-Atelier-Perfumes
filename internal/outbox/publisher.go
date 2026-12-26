@@ -8,9 +8,12 @@ import (
 	"time"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
+
+type Publisher interface {
+	Publish(ctx context.Context, routingKey string, messageID string, body []byte) error
+}
 
 // PublisherConfig configures the outbox dispatcher.
 type PublisherConfig struct {
@@ -41,13 +44,12 @@ type EventStore interface {
 // BackgroundPublisher polls the outbox store for pending events and publishes them with publisher confirms.
 type BackgroundPublisher struct {
 	store    EventStore
-	producer messaging.Publisher
+	producer Publisher
 	cfg      PublisherConfig
 	logger   *slog.Logger
 }
 
-// NewBackgroundPublisher creates an outbox background publisher.
-func NewBackgroundPublisher(store EventStore, producer messaging.Publisher, cfg PublisherConfig, logger *slog.Logger) *BackgroundPublisher {
+func NewBackgroundPublisher(store EventStore, producer Publisher, cfg PublisherConfig, logger *slog.Logger) *BackgroundPublisher {
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 500 * time.Millisecond
 	}
