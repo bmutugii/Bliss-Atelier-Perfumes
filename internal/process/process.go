@@ -1,4 +1,3 @@
-// Package process wires command lifecycles and emits only safe operational events.
 package process
 
 import (
@@ -11,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -34,6 +34,7 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reports"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/worker"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/web"
 )
 
 func Main(command string) {
@@ -41,6 +42,27 @@ func Main(command string) {
 	code := Run(ctx, command, os.Args[1:], os.Getenv, os.Stderr)
 	stop()
 	os.Exit(code)
+}
+
+func RunProbe(args []string) int {
+	if len(args) != 1 {
+		return 1
+	}
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Get(args[0])
+	if err != nil {
+		return 1
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }
 
 func Run(ctx context.Context, command string, args []string, get func(string) string, output io.Writer) int {
@@ -70,6 +92,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	} else if len(args) != 0 {
 		return errors.New("unexpected command arguments")
 	}
+
 	var pool *pgxpool.Pool
 	var ping httpapi.Ping
 	var catalogStore httpapi.Catalog
@@ -128,7 +151,6 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		}
 		if verifier != nil {
 			authService = auth.NewService(authStore, verifier)
-
 			if cfg.BootstrapOwnerEmail != "" {
 				authService.SetBootstrapOwnerEmail(cfg.BootstrapOwnerEmail)
 				bootstrapped, bErr := authService.BootstrapInitialOwner(ctx, cfg.BootstrapOwnerEmail)
@@ -141,207 +163,209 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		}
 	}
 
-	switch command {
-	case "api":
-		var maxConns int32
-		if pool != nil {
-			telemetry.RegisterPoolStats(pool)
-			maxConns = pool.Config().MaxConns
-		}
-		apiCatalogCache, startListener := selectAPICatalogCache(pool != nil, maxConns, catalogCache, logger)
-		if startListener {
-			listenerCtx, cancelListener := context.WithCancel(ctx)
-			var listenerWg sync.WaitGroup
-			listenerWg.Add(1)
-			go func() {
-				defer listenerWg.Done()
-				catalogCache.StartInvalidationListener(listenerCtx)
-			}()
-			defer func() {
-				cancelListener()
-				listenerWg.Wait()
-			}()
-		}
-		listener, e := net.Listen("tcp", cfg.Address)
-		if e != nil {
-			return errors.New("HTTP listener unavailable")
-		}
-		defer listener.Close()
-		secConfig := httpapi.SecurityConfig{
-			AllowedOrigins:      cfg.AllowedOrigins,
-			TrustedProxies:      cfg.TrustedProxies,
-			ManagerSecret:       cfg.ManagerSecret,
-			MpesaCallbackSecret: cfg.MpesaCallbackSecret,
-		}
-		ncbaConfig := provider.NCBAConfig{
-			BaseURL:      cfg.NCBABaseURL,
-			Username:     cfg.NCBAUsername,
-			Password:     cfg.NCBAPassword,
-			PayBillNo:    cfg.NCBAPayBillNo,
-			AccountNo:    cfg.NCBAAccountNo,
-			IPNUsername:  cfg.NCBAIPNUsername,
-			IPNPassword:  cfg.NCBAIPNPassword,
-			IPNSecretKey: cfg.NCBAIPNSecretKey,
-		}
-		var paymentProv provider.PaymentProvider
-		if cfg.NCBAUsername != "" && cfg.NCBAPassword != "" {
-			ncbaClient, _ := provider.New(cfg.IOTimeout)
-			paymentProv, _ = provider.NewNCBA(ncbaConfig, ncbaClient)
-		}
-		var ops httpapi.OperationsService
-		var exch httpapi.ExchangeService
-		var rep httpapi.ReportService
-		if pool != nil {
-			ops = &operations.Store{Pool: pool, Invalidator: catalogCache}
-			exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
-			rep = &reports.Store{Pool: pool}
-		}
-		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, apiCatalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
-	case "worker":
-		if pool == nil || orderStore == nil {
-			logger.Info("worker_idle", "mode", "no_database")
-			<-ctx.Done()
-			logger.Info("worker_stopped")
-			return nil
-		}
-		logger.Info("worker_started", "role", "background_reconciliation_and_expiry_sweep")
+	if command != "app" {
+		return errors.New("unknown command")
+	}
+
+	var maxConns int32
+	if pool != nil {
 		telemetry.RegisterPoolStats(pool)
+		maxConns = pool.Config().MaxConns
+	}
+	apiCatalogCache, startListener := selectAPICatalogCache(pool != nil, maxConns, catalogCache, logger)
 
-		metricsListener, mErr := net.Listen("tcp", cfg.WorkerMetricsAddr)
-		if mErr != nil {
-			return fmt.Errorf("worker metrics listener unavailable on %s: %w", cfg.WorkerMetricsAddr, mErr)
-		}
-		metricsServer := startWorkerMetricsServer(metricsListener, cfg.IOTimeout, ping, logger)
-		defer func() {
-			drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-			defer drainCancel()
-			_ = metricsServer.Shutdown(drainCtx)
-		}()
+	listener, e := net.Listen("tcp", cfg.Address)
+	if e != nil {
+		return errors.New("HTTP listener unavailable")
+	}
+	defer listener.Close()
 
-		var paymentProv provider.PaymentProvider
-		if cfg.NCBAUsername != "" && cfg.NCBAPassword != "" {
-			ncbaConfig := provider.NCBAConfig{
-				BaseURL:      cfg.NCBABaseURL,
-				Username:     cfg.NCBAUsername,
-				Password:     cfg.NCBAPassword,
-				PayBillNo:    cfg.NCBAPayBillNo,
-				AccountNo:    cfg.NCBAAccountNo,
-				IPNUsername:  cfg.NCBAIPNUsername,
-				IPNPassword:  cfg.NCBAIPNPassword,
-				IPNSecretKey: cfg.NCBAIPNSecretKey,
-			}
-			ncbaClient, _ := provider.New(cfg.IOTimeout)
-			paymentProv, _ = provider.NewNCBA(ncbaConfig, ncbaClient)
+	secConfig := httpapi.SecurityConfig{
+		AllowedOrigins:      cfg.AllowedOrigins,
+		TrustedProxies:      cfg.TrustedProxies,
+		ManagerSecret:       cfg.ManagerSecret,
+		MpesaCallbackSecret: cfg.MpesaCallbackSecret,
+	}
+	ncbaConfig := provider.NCBAConfig{
+		BaseURL:      cfg.NCBABaseURL,
+		Username:     cfg.NCBAUsername,
+		Password:     cfg.NCBAPassword,
+		PayBillNo:    cfg.NCBAPayBillNo,
+		AccountNo:    cfg.NCBAAccountNo,
+		IPNUsername:  cfg.NCBAIPNUsername,
+		IPNPassword:  cfg.NCBAIPNPassword,
+		IPNSecretKey: cfg.NCBAIPNSecretKey,
+	}
+	var paymentProv provider.PaymentProvider
+	if cfg.NCBAUsername != "" && cfg.NCBAPassword != "" {
+		ncbaClient, _ := provider.New(cfg.IOTimeout)
+		paymentProv, _ = provider.NewNCBA(ncbaConfig, ncbaClient)
+		if paymentProv != nil {
 			defer paymentProv.Close()
 		}
-		reconciler := reconciliation.New(orderStore, paymentProv, reconciliation.DefaultConfig(), logger)
+	}
 
-		workerCtx, cancelWorker := context.WithCancel(ctx)
-		defer cancelWorker()
+	var ops httpapi.OperationsService
+	var exch httpapi.ExchangeService
+	var rep httpapi.ReportService
+	if pool != nil {
+		ops = &operations.Store{Pool: pool, Invalidator: catalogCache}
+		exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
+		rep = &reports.Store{Pool: pool}
+	}
 
-		var msgWg sync.WaitGroup
-		msgWg.Add(1)
+	apiServer := httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, apiCatalogCache, authService, ops, exch, rep)
+	seoOpts := web.SEOOptions{
+		PublicSiteURL:   cfg.PublicSiteURL,
+		IndexingEnabled: cfg.SEOIndexingEnabled,
+	}
+	server := &http.Server{
+		Addr:              cfg.Address,
+		Handler:           buildUnifiedHandler(apiServer.Handler(), catalogStore, seoOpts),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      cfg.IOTimeout + 5*time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+
+	bgCtx, cancelBg := context.WithCancel(ctx)
+	var bgWg sync.WaitGroup
+	if startListener {
+		bgWg.Add(1)
 		go func() {
-			defer msgWg.Done()
-			runInProcessOutboxWorkers(workerCtx, pool, cfg.IOTimeout, logger)
+			defer bgWg.Done()
+			catalogCache.StartInvalidationListener(bgCtx)
 		}()
+	}
+	if pool != nil && orderStore != nil {
+		bgWg.Add(1)
+		go func() {
+			defer bgWg.Done()
+			runBackgroundLoops(bgCtx, pool, orderStore, deliveryStore, paymentProv, cfg.IOTimeout, logger)
+		}()
+	}
 
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	logger.Info("http_started", "addr", listener.Addr().String())
 
-		// Run immediate sweep on startup
-		if released, err := orderStore.ReleaseExpired(ctx, time.Now().UTC()); err != nil {
-			logger.Error("reservation_sweep_failed", "error", err.Error())
-		} else if released > 0 {
-			logger.Info("reservations_released", "count", released)
+	select {
+	case serveErr := <-done:
+		cancelBg()
+		bgWg.Wait()
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			return nil
 		}
-		if deliveryStore != nil {
-			if expiredQuotes, err := deliveryStore.ExpireQuotes(ctx, time.Now().UTC()); err != nil {
-				logger.Error("quote_sweep_failed", "error", err.Error())
-			} else if expiredQuotes > 0 {
-				logger.Info("quotes_expired", "count", expiredQuotes)
-			}
+		return errors.New("HTTP server failed")
+	case <-ctx.Done():
+		apiServer.SetDraining(true)
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		shutdownErr := server.Shutdown(drainCtx)
+		cancelDrain()
+		if shutdownErr != nil {
+			_ = server.Close()
 		}
-		if summary, err := reconciler.ReconcileStaleAttempts(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("reconciliation_sweep_failed", "error", err.Error())
-		} else if summary.Processed > 0 {
-			logger.Info("reconciliation_sweep_completed",
-				"processed", summary.Processed,
-				"succeeded", summary.Succeeded,
-				"failed", summary.Failed,
-				"pending", summary.Pending,
-				"exceptions_raised", summary.ExceptionsRaised,
-			)
+		<-done
+		cancelBg()
+		bgWg.Wait()
+		if shutdownErr != nil {
+			return errors.New("HTTP shutdown deadline exceeded")
 		}
-		if pool != nil {
-			if _, err := worker.SyncDLQGauge(ctx, pool); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("dlq_gauge_sync_failed", "error", err.Error())
-			}
-		}
-		reportStore := &reports.Store{Pool: pool}
-		if purged, err := reportStore.PurgeExpiredFunnelEvents(ctx, reports.DefaultFunnelRetention); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("funnel_purge_failed", "error", err.Error())
-		} else if purged > 0 {
-			logger.Info("funnel_events_purged", "count", purged)
-		}
-		retentionStore := &orders.Store{Pool: pool}
-		runRetentionSweep(ctx, retentionStore, logger)
-		retentionTicker := time.NewTicker(1 * time.Hour)
-		defer retentionTicker.Stop()
+		logger.Info("http_stopped")
+		return nil
+	}
+}
 
-		for {
-			select {
-			case <-ctx.Done():
-				cancelWorker()
-				msgWg.Wait()
-				logger.Info("worker_stopped")
-				return nil
-			case <-retentionTicker.C:
-				sweepCtx, cancel := context.WithTimeout(ctx, cfg.IOTimeout)
-				runRetentionSweep(sweepCtx, retentionStore, logger)
-				cancel()
-			case <-ticker.C:
-				sweepCtx, cancel := context.WithTimeout(ctx, cfg.IOTimeout)
-				released, err := orderStore.ReleaseExpired(sweepCtx, time.Now().UTC())
-				if err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error("reservation_sweep_failed", "error", err.Error())
-				} else if released > 0 {
-					logger.Info("reservations_released", "count", released)
-				}
-				if deliveryStore != nil {
-					expiredQuotes, err := deliveryStore.ExpireQuotes(sweepCtx, time.Now().UTC())
-					if err != nil && !errors.Is(err, context.Canceled) {
-						logger.Error("quote_sweep_failed", "error", err.Error())
-					} else if expiredQuotes > 0 {
-						logger.Info("quotes_expired", "count", expiredQuotes)
-					}
-				}
-				if summary, err := reconciler.ReconcileStaleAttempts(sweepCtx); err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error("reconciliation_sweep_failed", "error", err.Error())
-				} else if summary.Processed > 0 {
-					logger.Info("reconciliation_sweep_completed",
-						"processed", summary.Processed,
-						"succeeded", summary.Succeeded,
-						"failed", summary.Failed,
-						"pending", summary.Pending,
-						"exceptions_raised", summary.ExceptionsRaised,
-					)
-				}
-				if purged, err := reportStore.PurgeExpiredFunnelEvents(sweepCtx, reports.DefaultFunnelRetention); err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error("funnel_purge_failed", "error", err.Error())
-				} else if purged > 0 {
-					logger.Info("funnel_events_purged", "count", purged)
-				}
-				if pool != nil {
-					if _, err := worker.SyncDLQGauge(sweepCtx, pool); err != nil && !errors.Is(err, context.Canceled) {
-						logger.Error("dlq_gauge_sync_failed", "error", err.Error())
-					}
-				}
-				cancel()
-			}
+func buildUnifiedHandler(apiHandler http.Handler, catalogStore httpapi.Catalog, seo web.SEOOptions) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /health/live", apiHandler)
+	mux.Handle("GET /health/ready", apiHandler)
+	mux.Handle("GET /metrics", apiHandler)
+	mux.Handle("/api/", apiHandler)
+	mux.Handle("/", web.Handler(catalogStore, seo))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/health/") || r.URL.Path == "/metrics" {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		}
-	default:
-		return errors.New("unknown command")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, paymentProv provider.PaymentProvider, ioTimeout time.Duration, logger *slog.Logger) {
+	logger.Info("background_worker_started")
+	reconciler := reconciliation.New(orderStore, paymentProv, reconciliation.DefaultConfig(), logger)
+	reportStore := &reports.Store{Pool: pool}
+	retentionStore := &orders.Store{Pool: pool}
+
+	var msgWg sync.WaitGroup
+	msgWg.Add(1)
+	go func() {
+		defer msgWg.Done()
+		runInProcessOutboxWorkers(ctx, pool, ioTimeout, logger)
+	}()
+
+	runPeriodicSweep(ctx, pool, orderStore, deliveryStore, reconciler, reportStore, logger)
+	runRetentionSweep(ctx, retentionStore, logger)
+
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	retentionTicker := time.NewTicker(1 * time.Hour)
+	defer retentionTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			msgWg.Wait()
+			logger.Info("background_worker_stopped")
+			return
+		case <-retentionTicker.C:
+			sweepCtx, cancel := context.WithTimeout(ctx, ioTimeout)
+			runRetentionSweep(sweepCtx, retentionStore, logger)
+			cancel()
+		case <-ticker.C:
+			sweepCtx, cancel := context.WithTimeout(ctx, ioTimeout)
+			runPeriodicSweep(sweepCtx, pool, orderStore, deliveryStore, reconciler, reportStore, logger)
+			cancel()
+		}
+	}
+}
+
+func runPeriodicSweep(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, reconciler *reconciliation.Reconciler, reportStore *reports.Store, logger *slog.Logger) {
+	if released, err := orderStore.ReleaseExpired(ctx, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("reservation_sweep_failed", "error", err.Error())
+	} else if released > 0 {
+		logger.Info("reservations_released", "count", released)
+	}
+	if deliveryStore != nil {
+		if expiredQuotes, err := deliveryStore.ExpireQuotes(ctx, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("quote_sweep_failed", "error", err.Error())
+		} else if expiredQuotes > 0 {
+			logger.Info("quotes_expired", "count", expiredQuotes)
+		}
+	}
+	if summary, err := reconciler.ReconcileStaleAttempts(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("reconciliation_sweep_failed", "error", err.Error())
+	} else if summary.Processed > 0 {
+		logger.Info("reconciliation_sweep_completed",
+			"processed", summary.Processed,
+			"succeeded", summary.Succeeded,
+			"failed", summary.Failed,
+			"pending", summary.Pending,
+			"exceptions_raised", summary.ExceptionsRaised,
+		)
+	}
+	if purged, err := reportStore.PurgeExpiredFunnelEvents(ctx, reports.DefaultFunnelRetention); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("funnel_purge_failed", "error", err.Error())
+	} else if purged > 0 {
+		logger.Info("funnel_events_purged", "count", purged)
+	}
+	if pool != nil {
+		if _, err := worker.SyncDLQGauge(ctx, pool); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("dlq_gauge_sync_failed", "error", err.Error())
+		}
 	}
 }
 
@@ -456,42 +480,4 @@ func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, ioTimeou
 	}()
 
 	wg.Wait()
-}
-
-func startWorkerMetricsServer(listener net.Listener, ioTimeout time.Duration, ping httpapi.Ping, logger *slog.Logger) *http.Server {
-	metricsMux := http.NewServeMux()
-	metricsMux.Handle("/metrics", telemetry.Handler())
-	metricsMux.HandleFunc("/health/live", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-	metricsMux.HandleFunc("/health/ready", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if ping != nil {
-			if pErr := ping(r.Context()); pErr != nil {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = w.Write([]byte(`{"status":"unhealthy"}`))
-				return
-			}
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ready"}`))
-	})
-
-	server := &http.Server{
-		Handler:           metricsMux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       ioTimeout,
-		WriteTimeout:      ioTimeout,
-	}
-
-	go func() {
-		if sErr := server.Serve(listener); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
-			logger.Error("worker_metrics_server_failed", "error", sErr.Error())
-		}
-	}()
-
-	logger.Info("worker_metrics_started", "addr", listener.Addr().String())
-	return server
 }
