@@ -8,7 +8,10 @@
 		-Server
 	}
 
-	@noindex path /health/* /api/* /metrics
+	@metrics path /metrics /metrics/*
+	respond @metrics 404
+
+	@noindex path /health/* /api/*
 	header @noindex X-Robots-Tag "noindex, nofollow"
 
 	reverse_proxy app:8080
