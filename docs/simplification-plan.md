@@ -54,7 +54,7 @@ Do **not** remove or weaken:
 - Dropped `github.com/redis/go-redis/v9` via `go mod tidy`.
 
 ### Slice D — Collapse `cmd/web`, `cmd/api`, and `cmd/worker` (+ `cmd/probe`) into One Binary *(Completed)*
-- Created unified `cmd/app` binary mounting `/api/` routes (`internal/httpapi`), Templ SSR + static assets (`web.Handler`), `/health/live`, `/health/ready`, `/metrics`, and a built-in `probe` healthcheck subcommand; removed `cmd/web`, `cmd/api`, `cmd/worker`, and `cmd/probe`.
+- Created unified `cmd/app` binary mounting `/api/` routes (`internal/httpapi`), Templ SSR + static assets (`web.Handler`), `/health/live`, `/health/ready`, and a built-in `probe` healthcheck subcommand (retiring the unauthenticated `/metrics` scrape endpoint alongside Prometheus/Grafana while keeping `log/slog` structured logging and health probes); removed `cmd/web`, `cmd/api`, `cmd/worker`, and `cmd/probe`.
 - Moved background reconciliation, reservation expiry, quote expiry, outbox dispatch, analytics backfill, and retention sweeps into bounded, gracefully-shut-down goroutines inside `cmd/app` (`internal/process`).
 - Simplified `Dockerfile`, `compose.yaml` (`db`, `migrate`, `app`, `fake-provider`), `compose.staging.yaml` (`db`, `migrate`, `app`, `proxy`), `infra/docker/Caddyfile`, `Makefile`, CI workflows, and verification scripts to build and scan a single `bliss-app` image alongside `bliss-postgres`.
 
