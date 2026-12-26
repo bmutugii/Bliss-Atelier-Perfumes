@@ -1,6 +1,6 @@
 # Architecture Simplification Plan
 
-Status: In Progress (Slices A & B complete)  
+Status: In Progress (Slices A, B & C complete)  
 Scope: Reduce Bliss Atelier Perfumes to a maintainable **storefront + management platform** without losing payment, inventory, or security correctness.
 
 ## 1. Why simplify
@@ -47,11 +47,11 @@ Do **not** remove or weaken:
 - Removed RabbitMQ/Kafka configuration fields from `internal/config/config.go` and wired `internal/process` to dispatch PostgreSQL `outbox_event` rows directly in-process to `worker.NotificationConsumer` and `analytics.Store` (preserving `schema-v17.json` tables).
 - Dropped `github.com/twmb/franz-go`, `github.com/twmb/franz-go/pkg/kadm`, and `github.com/rabbitmq/amqp091-go` via `go mod tidy`.
 
-### Slice C — Remove Redis (`go-redis`) & SRE Drill Tooling
-- Replace `internal/rediscache/` with a small stdlib `sync.RWMutex` TTL catalog cache and in-memory per-IP/route rate limiter.
-- Remove `redis` from `compose.yaml` and update `scripts/Test-DockerCore.ps1` / `internal/config/`.
-- Remove `internal/telemetry/responder.go`, `drill_test.go`, and `recovery_drill_test.go`; keep structured `log/slog` logging and `/health/live` + `/health/ready`.
-- Drop `go-redis` via `go mod tidy`.
+### Slice C — Remove Redis (`go-redis`) & SRE Drill Tooling *(Completed)*
+- Replaced `internal/rediscache/` with `internal/catalog.MemoryCache` (`sync.RWMutex` TTL + versioned invalidation) and in-memory per-IP/route rate limiting (`internal/httpapi/limiter.go`), and removed Redis session caching from `internal/auth`.
+- Removed `redis` from `compose.yaml`, `compose.staging.yaml`, `scripts/Test-DockerCore.ps1`, `scripts/test-integration.ps1`, and `internal/config/`.
+- Removed `internal/telemetry/responder.go`, `responder_test.go`, `drill_test.go`, `recovery_drill_test.go`, `cmd/devstack` responder subcommand / `drill_responder_token`, and `docs/runbooks/runbook-dlq-poison-messages.md`; kept structured `log/slog` logging and `/health/live` + `/health/ready`.
+- Dropped `github.com/redis/go-redis/v9` via `go mod tidy`.
 
 ### Slice D — Collapse `cmd/web`, `cmd/api`, and `cmd/worker` (+ `cmd/probe`) into One Binary
 - Mount `httpapi` routes under `/api/` and `web.Handler` under `/` in a single Go binary, removing the reverse proxy and duplicate DB pool.

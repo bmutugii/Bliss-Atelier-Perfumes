@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/catalog"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
 )
 
@@ -172,5 +173,29 @@ func TestRunAnalyticsBackfillWithRetry_StopsOnCancel(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("expected backfill retry loop to exit on context cancellation")
+	}
+}
+
+func TestSelectAPICatalogCache(t *testing.T) {
+	cache := catalog.NewMemoryCache(5 * time.Minute)
+	var log bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&log, nil))
+
+	gotSingle, listenSingle := selectAPICatalogCache(true, 1, cache, logger)
+	if gotSingle != nil || listenSingle {
+		t.Fatalf("expected cache and listener disabled for single-connection pool, got cache=%v listen=%v", gotSingle, listenSingle)
+	}
+	if !strings.Contains(log.String(), "catalog_cache_disabled") {
+		t.Fatalf("expected catalog_cache_disabled warning log, got: %s", log.String())
+	}
+
+	gotMulti, listenMulti := selectAPICatalogCache(true, 4, cache, logger)
+	if gotMulti != cache || !listenMulti {
+		t.Fatalf("expected cache and listener enabled for multi-connection pool, got cache=%v listen=%v", gotMulti, listenMulti)
+	}
+
+	gotNoDB, listenNoDB := selectAPICatalogCache(false, 0, cache, logger)
+	if gotNoDB != cache || listenNoDB {
+		t.Fatalf("expected cache without listener when pool is absent, got cache=%v listen=%v", gotNoDB, listenNoDB)
 	}
 }

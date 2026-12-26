@@ -31,7 +31,6 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/outbox"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reconciliation"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/rediscache"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reports"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/worker"
@@ -76,20 +75,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	var catalogStore httpapi.Catalog
 	var orderStore httpapi.OrderService
 	var deliveryStore *delivery.Store
-	var redisClient *rediscache.Client
-	var catalogCache *rediscache.CatalogCache
-
-	if cfg.RedisURL != "" {
-		var rErr error
-		redisClient, rErr = rediscache.NewClient(cfg.RedisURL)
-		if rErr != nil {
-			logger.Warn("redis_client_init_failed", "error", rErr.Error())
-		} else {
-			defer redisClient.Close()
-			catalogCache = rediscache.NewCatalogCache(redisClient, "", 5*time.Minute)
-			logger.Info("redis_connected", "url_configured", true)
-		}
-	}
+	catalogCache := catalog.NewMemoryCache(5 * time.Minute)
 
 	if cfg.DatabaseURL != "" {
 		var e error
@@ -106,6 +92,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			logger.Info("migration_status", "command", args[0], "state", result.State, "orders", result.Orders, "payments", result.Payments)
 			return nil
 		}
+		catalogCache = catalog.NewSharedMemoryCache(pool, 5*time.Minute)
 		catalogStore = &catalog.Store{Pool: pool, Invalidator: catalogCache}
 		realOrderStore := &orders.Store{Pool: pool, Invalidator: catalogCache}
 		_ = realOrderStore.InitializeActiveReservationsTelemetry(ctx)
@@ -140,7 +127,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			}
 		}
 		if verifier != nil {
-			authService = auth.NewService(authStore, verifier, redisClient)
+			authService = auth.NewService(authStore, verifier)
 
 			if cfg.BootstrapOwnerEmail != "" {
 				authService.SetBootstrapOwnerEmail(cfg.BootstrapOwnerEmail)
@@ -156,8 +143,24 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 
 	switch command {
 	case "api":
+		var maxConns int32
 		if pool != nil {
 			telemetry.RegisterPoolStats(pool)
+			maxConns = pool.Config().MaxConns
+		}
+		apiCatalogCache, startListener := selectAPICatalogCache(pool != nil, maxConns, catalogCache, logger)
+		if startListener {
+			listenerCtx, cancelListener := context.WithCancel(ctx)
+			var listenerWg sync.WaitGroup
+			listenerWg.Add(1)
+			go func() {
+				defer listenerWg.Done()
+				catalogCache.StartInvalidationListener(listenerCtx)
+			}()
+			defer func() {
+				cancelListener()
+				listenerWg.Wait()
+			}()
 		}
 		listener, e := net.Listen("tcp", cfg.Address)
 		if e != nil {
@@ -193,7 +196,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
 			rep = &reports.Store{Pool: pool}
 		}
-		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, redisClient, catalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
+		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, apiCatalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
 	case "worker":
 		if pool == nil || orderStore == nil {
 			logger.Info("worker_idle", "mode", "no_database")
@@ -340,6 +343,19 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	default:
 		return errors.New("unknown command")
 	}
+}
+
+func selectAPICatalogCache(hasPool bool, maxConns int32, cache httpapi.CatalogCacheProvider, logger *slog.Logger) (httpapi.CatalogCacheProvider, bool) {
+	if !hasPool {
+		return cache, false
+	}
+	if maxConns <= 1 {
+		if logger != nil {
+			logger.Warn("catalog_cache_disabled", "reason", "single_db_connection_pool")
+		}
+		return nil, false
+	}
+	return cache, true
 }
 
 func runRetentionSweep(ctx context.Context, orderStore interface {

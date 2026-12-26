@@ -38,7 +38,6 @@ Self-deactivation:
 
 - Sets `is_active = false` on `app_user`.
 - Atomically revokes all active database sessions across all devices.
-- Evicts all cached sessions from Redis.
 - Records an immutable audit log entry (`user.self_deactivate`) in `admin_audit_log`.
 - Blocks subsequent Google OAuth sign-in attempts with HTTP 403 Forbidden and an
   atelier-styled "Account Deactivated" notice page.
@@ -64,8 +63,7 @@ on a per-employee basis:
   - Can only be granted to accounts with `role == 'employee'`. Non-employee targets receive HTTP 400 Bad Request.
   - Updates persist durably in `public.app_user.can_manage_inventory`.
   - Atomic audit log entry with action `update_user_permissions` recorded in `admin_audit_log`.
-  - Active employee sessions are evicted from Redis cache (not revoked in PostgreSQL), allowing updated
-    permissions to take effect immediately on their next request without forcing an abrupt logout.
+  - Active employee sessions remain valid in PostgreSQL, and updated permissions take effect immediately on their next authoritative DB session lookup without forcing an abrupt logout.
 - **Authorization Enforcement**:
   - `POST /catalog/invalidate`, `GET /operations/inventory`, `POST /operations/inventory/restock`, and `POST /operations/inventory/adjust` require `auth.CanManageInventory(*user)`.
   - Employees with `can_manage_inventory = true` pass authorization and can view inventory, restock/adjust ledger quantities, and invalidate caches.

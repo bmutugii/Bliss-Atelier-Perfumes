@@ -16,7 +16,7 @@ Steady polling reads only payment status, keeping it within the shared lookup bu
 
 The shared modal preserves DOM drafts, locks writes, checks `/api/health/live` every three seconds and restores controls after confirmation. A local WebM has an SVG fallback and reduced-motion support. Restoring a connection refreshes reads; no order, quote or payment write is automatically replayed.
 
-Catalog responses now include unreserved stock counts. Redis catalog cache v2 avoids serving an older projection without stock. Browsing uses In Stock, low-stock and Sold Out badges and bounds cart quantities against fresh catalog stock.
+Catalog responses now include unreserved stock counts. In-memory TTL catalog caching with generation-based invalidation avoids serving stale stock projections. Browsing uses In Stock, low-stock and Sold Out badges and bounds cart quantities against fresh catalog stock.
 
 Run `node web/shopper.browser.cjs` against the compiled web process at `127.0.0.1:8086` (override with `BLISS_WEB_URL`). It runs Chromium, Firefox and WebKit by default. `BLISS_BROWSER_ENGINES` can select a subset. WebKit provides Safari-engine coverage; this is not a claim of testing the actual Safari application on Apple hardware. Browser fixtures verify client behavior; backend HTTP and disposable PostgreSQL tests verify ownership, CSRF, payment guarding and same-order pickup. Docker Core CI executes both suites and retains screenshots, logs and generated CSS.
 

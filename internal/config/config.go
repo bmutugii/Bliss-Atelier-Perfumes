@@ -37,9 +37,6 @@ type Config struct {
 	NCBAIPNSecretKey    string
 	MpesaCallbackSecret string
 
-	RedisURL string
-
-	// Google OIDC & Identity configuration
 	GoogleClientID      string
 	GoogleClientSecret  string
 	GoogleRedirectURL   string
@@ -209,32 +206,6 @@ func Load(get func(string) string) (Config, error) {
 			return Config{}, errors.New("GO_MPESA_CALLBACK_SECRET_FILE could not be read")
 		}
 		c.MpesaCallbackSecret = strings.TrimSpace(string(data))
-	}
-
-	c.RedisURL = strings.TrimSpace(get("GO_REDIS_URL"))
-	if path := get("GO_REDIS_URL_FILE"); path != "" {
-		if c.RedisURL != "" {
-			return Config{}, errors.New("set only one of GO_REDIS_URL and GO_REDIS_URL_FILE")
-		}
-		file, e := os.Open(path)
-		if e != nil {
-			return Config{}, errors.New("GO_REDIS_URL_FILE could not be read")
-		}
-		data, e := io.ReadAll(io.LimitReader(file, 8193))
-		_ = file.Close()
-		if e != nil || len(data) > 8192 {
-			return Config{}, errors.New("GO_REDIS_URL_FILE could not be read")
-		}
-		c.RedisURL = strings.TrimSpace(string(data))
-		if c.RedisURL == "" {
-			return Config{}, errors.New("GO_REDIS_URL_FILE is empty")
-		}
-	}
-	if c.RedisURL != "" {
-		u, e := url.Parse(c.RedisURL)
-		if e != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Host == "" {
-			return Config{}, errors.New("GO_REDIS_URL must be a valid redis:// or rediss:// URL")
-		}
 	}
 
 	c.GoogleClientID = strings.TrimSpace(get("GO_GOOGLE_CLIENT_ID"))
