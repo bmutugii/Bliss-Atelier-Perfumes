@@ -92,6 +92,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			logger.Info("migration_status", "command", args[0], "state", result.State, "orders", result.Orders, "payments", result.Payments)
 			return nil
 		}
+		catalogCache = catalog.NewSharedMemoryCache(pool, 5*time.Minute)
 		catalogStore = &catalog.Store{Pool: pool, Invalidator: catalogCache}
 		realOrderStore := &orders.Store{Pool: pool, Invalidator: catalogCache}
 		_ = realOrderStore.InitializeActiveReservationsTelemetry(ctx)
@@ -144,6 +145,19 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	case "api":
 		if pool != nil {
 			telemetry.RegisterPoolStats(pool)
+			if pool.Config().MaxConns > 1 {
+				listenerCtx, cancelListener := context.WithCancel(ctx)
+				var listenerWg sync.WaitGroup
+				listenerWg.Add(1)
+				go func() {
+					defer listenerWg.Done()
+					catalogCache.StartInvalidationListener(listenerCtx)
+				}()
+				defer func() {
+					cancelListener()
+					listenerWg.Wait()
+				}()
+			}
 		}
 		listener, e := net.Listen("tcp", cfg.Address)
 		if e != nil {
