@@ -8,7 +8,7 @@ Status: the [R07 core stack and runnable setup](docker-core.md) implements the u
 | ----------------------- | ------------------------------------------------------------------------------------ |
 | `Dockerfile`            | Multi-stage Go compilation and non-root scratch runtime (`app`, `migrate`, `devstack`, `fakeprovider`, `stock`) |
 | `.dockerignore`         | Root build-context allowlist excluding environment files, keys and local credentials |
-| `cmd/app/main.go`       | Unified Go entrypoint serving Templ SSR (`/`), `/api/`, `/health/*`, `/metrics`, background workers, and `probe` |
+| `cmd/app/main.go`       | Unified Go entrypoint serving Templ SSR (`/`), `/api/`, `/health/*`, background workers, and `probe` |
 | `compose.yaml`          | Core unified `app` + PostgreSQL + `migrate` + `fake-provider` development environment |
 | `compose.staging.yaml`  | Digest-pinned staging topology with PostgreSQL, `migrate`, unified `app`, and Caddy HTTPS proxy |
 | `.env.example`          | Root Compose non-secret placeholders; never real credentials                         |
@@ -27,7 +27,7 @@ Core services: unified `app`, PostgreSQL (`db`), one-shot `migrate`, and local `
 
 Infrastructure: PostgreSQL is the sole stateful dependency (Redis, RabbitMQ, and Kafka were removed in Slices B–C). Catalog caching uses an in-process TTL cache synchronized across processes via PostgreSQL `LISTEN`/`NOTIFY`, rate limiting runs in-memory per IP/route, and transactional outbox events dispatch in-process with durable deduplication and dead-letter tracking in PostgreSQL.
 
-Observability: structured JSON logging (`log/slog`) with correlation IDs, `/health/live`, `/health/ready`, and `/metrics` endpoints on internal services. Restrict database and internal service ports to the private Compose network. Development-only default credentials must never enter a public environment. Application connects with separate DB credentials (`bliss_migrator`, `bliss_runtime`, `bliss_catalog`) and least privilege.
+Observability: structured JSON logging (`log/slog`) with correlation IDs plus `/health/live` and `/health/ready` probes (Prometheus/Grafana scraping and the unauthenticated `/metrics` endpoint were retired in Slices A and D). Restrict database and internal service ports to the private Compose network. Development-only default credentials must never enter a public environment. Application connects with separate DB credentials (`bliss_migrator`, `bliss_runtime`, `bliss_catalog`) and least privilege.
 
 Named volumes preserve local PostgreSQL data across restarts. `down --volumes` destroys it: document this clearly in the actual runbook and never use it as routine cleanup. Backups go outside the container and restore is tested into a separate volume/environment. Secret files stay untracked; redact config output before sharing because Compose renders environment values.
 
