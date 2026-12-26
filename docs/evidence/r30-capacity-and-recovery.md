@@ -1,5 +1,7 @@
 # R30 — Capacity and Integrated Failure Recovery Evidence
 
+> Historical snapshot: The local k6/R30 load-test harness scripts referenced below (`scripts/Test-R30CapacityAndRecovery.ps1`, `scripts/k6/r30-capacity.js`, `scripts/r30-seed.sql`) were retired in Slice A of [simplification-plan.md](../simplification-plan.md).
+
 **Issue:** #36 (`BAP-018`)  
 **Passing Verification Commit:** `56eb9d3` (`feat/r30-capacity-gates`, GitHub Actions `ubuntu-24.04` run `47774577870`, `2026-12-07T07:50:52Z`)  
 **Status:** **Passed** — `smoke` (`702` requests, `thresholdsPassed: true`, `exitCode: 0`: `read p95 = 21.11 ms`, `write p95 = 10.61 ms`, `0.00%` unexpected 5xx) and all 4 concurrency/failure/restore drills passed on sized Linux Docker (`ubuntu-24.04`); historical `062f2ba` Windows Docker Desktop (`3.728 GiB`) and OCI `E2.1.Micro` measurements are retained below for capacity comparison.
