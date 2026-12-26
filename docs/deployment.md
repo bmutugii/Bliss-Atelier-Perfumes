@@ -4,9 +4,9 @@ Status: target runbook template. As of 20 October 2026 the owner confirms the Or
 
 ## Environment contract
 
-Development uses synthetic data and fake provider/sandbox. Staging uses isolated DB/cache/secrets and is excluded from indexing. Production has its own credentials, approved NCBA/STK route, durable data, public HTTPS callback, business policy and operations owner. Free-tier viability must be verified at selection time for persistent storage, sleep behavior, callbacks, cache/worker resources, backups, terms and network access.
+Development uses synthetic data and fake provider/sandbox. Staging uses isolated DB and secrets and is excluded from indexing. Production has its own credentials, approved NCBA/STK route, durable data, public HTTPS callback, business policy and operations owner. Free-tier viability must be verified at selection time for persistent storage, sleep behavior, callbacks, worker resources, backups, terms and network access.
 
-Required config categories: application mode/listen address, DB URL/pool limits, frontend origin, provider environment/credentials/callback, collection reference distinct from order ID, optional Redis connection (Kafka and RabbitMQ were removed in Slice B; Redis removal is scheduled in Slice C), telemetry endpoints and admin/session secrets. Define schema and startup validation with Go foundation. Never print full configuration or store real collection/account references in committed manifests.
+Required config categories: application mode/listen address, DB URL/pool limits, frontend origin, provider environment/credentials/callback, collection reference distinct from order ID, telemetry endpoints and admin/session secrets (Kafka, RabbitMQ, and Redis were removed in Slices B–C). Define schema and startup validation with Go foundation. Never print full configuration or store real collection/account references in committed manifests.
 
 ### SEO configuration (R24)
 
@@ -66,7 +66,7 @@ On fresh production deployments with an empty `app_user` table, the initial busi
    - The user is inserted into `public.app_user` with the default safe role (`customer`).
    - The system detects `CountOwners() == 0` and matches the verified email with `GO_BOOTSTRAP_OWNER_EMAIL`:
      - Updates user role to `owner`.
-     - Revokes any pre-existing session tokens in PostgreSQL and evicts them from Redis to eliminate session fixation vulnerabilities.
+     - Revokes any pre-existing session tokens in PostgreSQL to eliminate session fixation vulnerabilities.
      - Appends an immutable audit entry to `public.admin_audit_log` (`actor_role: "system_bootstrap"`, `action: "initial_owner_bootstrapped"`).
      - Generates a fresh authoritative server session with role `owner` and returns the `bliss_session` HttpOnly cookie.
 4. **Verification**:
