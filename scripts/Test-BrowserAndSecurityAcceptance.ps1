@@ -7,20 +7,20 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $scratchDir = Join-Path ([IO.Path]::GetTempPath()) ('bap-r29-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
-$webBin = Join-Path $scratchDir 'r29-web.exe'
+$appBin = Join-Path $scratchDir 'r29-app.exe'
 
 $savedAddr = [Environment]::GetEnvironmentVariable('GO_HTTP_ADDR', 'Process')
 $savedWebUrl = [Environment]::GetEnvironmentVariable('BLISS_WEB_URL', 'Process')
 $savedArtifacts = [Environment]::GetEnvironmentVariable('BLISS_BROWSER_ARTIFACTS', 'Process')
 
 try {
-    Write-Output '=== 1. Running Go security, auth, web, and httpapi tests ==='
-    & go -C $repoRoot test -count=1 ./internal/httpapi/... ./internal/auth/... ./web/... ./cmd/web/...
+    Write-Output '=== 1. Running Go security, auth, web, process, and httpapi tests ==='
+    & go -C $repoRoot test -count=1 ./internal/httpapi/... ./internal/auth/... ./web/... ./internal/process/...
     if ($LASTEXITCODE -ne 0) { throw 'Go test suite failed' }
 
-    Write-Output '=== 2. Building cmd/web for local browser acceptance ==='
-    & go -C $repoRoot build -o $webBin ./cmd/web
-    if ($LASTEXITCODE -ne 0) { throw 'go build ./cmd/web failed' }
+    Write-Output '=== 2. Building cmd/app for local browser acceptance ==='
+    & go -C $repoRoot build -o $appBin ./cmd/app
+    if ($LASTEXITCODE -ne 0) { throw 'go build ./cmd/app failed' }
 
     $listener = [System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start()
@@ -32,7 +32,7 @@ try {
     $env:BLISS_WEB_URL = $localUrl
     $env:BLISS_BROWSER_ARTIFACTS = $scratchDir
 
-    $proc = Start-Process -FilePath $webBin -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden
+    $proc = Start-Process -FilePath $appBin -WorkingDirectory $repoRoot -PassThru -WindowStyle Hidden
     try {
         $ready = $false
         for ($i = 0; $i -lt 30; $i++) {
@@ -41,7 +41,7 @@ try {
             } catch {}
             Start-Sleep -Milliseconds 400
         }
-        if (-not $ready) { throw 'Local cmd/web failed to become ready' }
+        if (-not $ready) { throw 'Local cmd/app failed to become ready' }
 
         Push-Location $repoRoot
         try {
