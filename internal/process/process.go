@@ -377,7 +377,9 @@ func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, ioTimeou
 	cancelBackfill()
 
 	var wg sync.WaitGroup
-	notifPub := outbox.NewBackgroundPublisher(outboxStore, notifConsumer, outbox.DefaultPublisherConfig(), logger)
+	notifCfg := outbox.DefaultPublisherConfig()
+	notifCfg.UnlimitedRetries = true
+	notifPub := outbox.NewBackgroundPublisher(outboxStore, notifConsumer, notifCfg, logger)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -388,6 +390,7 @@ func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, ioTimeou
 
 	analyticsCfg := outbox.DefaultPublisherConfig()
 	analyticsCfg.Destination = outbox.DestinationKafka
+	analyticsCfg.UnlimitedRetries = true
 	analyticsPub := outbox.NewBackgroundPublisher(outboxStore, analyticsStore, analyticsCfg, logger)
 	wg.Add(1)
 	go func() {
