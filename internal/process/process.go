@@ -31,7 +31,6 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/outbox"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reconciliation"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/rediscache"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reports"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/worker"
@@ -76,20 +75,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	var catalogStore httpapi.Catalog
 	var orderStore httpapi.OrderService
 	var deliveryStore *delivery.Store
-	var redisClient *rediscache.Client
-	var catalogCache *rediscache.CatalogCache
-
-	if cfg.RedisURL != "" {
-		var rErr error
-		redisClient, rErr = rediscache.NewClient(cfg.RedisURL)
-		if rErr != nil {
-			logger.Warn("redis_client_init_failed", "error", rErr.Error())
-		} else {
-			defer redisClient.Close()
-			catalogCache = rediscache.NewCatalogCache(redisClient, "", 5*time.Minute)
-			logger.Info("redis_connected", "url_configured", true)
-		}
-	}
+	catalogCache := catalog.NewMemoryCache(5 * time.Minute)
 
 	if cfg.DatabaseURL != "" {
 		var e error
@@ -140,7 +126,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			}
 		}
 		if verifier != nil {
-			authService = auth.NewService(authStore, verifier, redisClient)
+			authService = auth.NewService(authStore, verifier)
 
 			if cfg.BootstrapOwnerEmail != "" {
 				authService.SetBootstrapOwnerEmail(cfg.BootstrapOwnerEmail)
@@ -193,7 +179,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
 			rep = &reports.Store{Pool: pool}
 		}
-		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, redisClient, catalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
+		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, catalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
 	case "worker":
 		if pool == nil || orderStore == nil {
 			logger.Info("worker_idle", "mode", "no_database")
