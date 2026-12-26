@@ -41,4 +41,4 @@ Any reproducible duplicate payment/order from a same-key retry, unauthorized adm
 
 ## Go rewrite verification
 
-Follow [backend migration](backend-migration.md). Use Go table tests and httptest fake providers for deterministic behavior; real disposable PostgreSQL for transactions/locks/upgrade tests; `go test -race` for token refresh, callbacks and concurrent consumers. A clean `go vet`/build is necessary but cannot prove domain correctness. Upgrade tests start from legacy quoted Prisma schema with representative records, preserve IDs/money/history, and exercise old frontend DTOs. Use supported Go toolchain matching CI/Docker, not the observed old host install.
+Follow [SQL migrations](sql-migrations.md). Use Go table tests and httptest fake providers for deterministic behavior; real disposable PostgreSQL for transactions/locks/upgrade tests; `go test -race` for token refresh, callbacks and concurrent consumers. A clean `go vet`/build is necessary but cannot prove domain correctness. Upgrade tests start from the archived Prisma baseline schema with representative records and preserve IDs/money/history. Use a supported Go toolchain matching CI/Docker.
