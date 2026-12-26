@@ -20,7 +20,6 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reconciliation"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/rediscache"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
 
@@ -125,7 +124,6 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	var secConfig SecurityConfig
 	var paymentProv provider.PaymentProvider
 	var ncbaConfig provider.NCBAConfig
-	var redisClient *rediscache.Client
 	var catalogCache CatalogCacheProvider
 	var authService *auth.Service
 	var operationsStore OperationsService
@@ -146,8 +144,6 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 			paymentProv = v
 		case provider.NCBAConfig:
 			ncbaConfig = v
-		case *rediscache.Client:
-			redisClient = v
 		case CatalogCacheProvider:
 			catalogCache = v
 		case *auth.Service:
@@ -161,21 +157,10 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 		}
 	}
 
-	if redisClient != nil && catalogCache == nil {
-		catalogCache = rediscache.NewCatalogCache(redisClient, "", 5*time.Minute)
-	}
-
 	orderLimiter := newMemoryLimiter(time.Minute, 10)
 	paymentRetryLimiter := newMemoryLimiter(time.Minute, 5)
 	orderLookupLimiter := newMemoryLimiter(time.Minute, 30)
 	managerLimiter := newMemoryLimiter(time.Minute, 20)
-
-	if redisClient != nil {
-		orderLimiter = rediscache.NewRateLimiter(redisClient, "order:create:", time.Minute, 10)
-		paymentRetryLimiter = rediscache.NewRateLimiter(redisClient, "order:retry:", time.Minute, 5)
-		orderLookupLimiter = rediscache.NewRateLimiter(redisClient, "order:lookup:", time.Minute, 30)
-		managerLimiter = rediscache.NewRateLimiter(redisClient, "manager:action:", time.Minute, 20)
-	}
 
 	proxyChecker := NewTrustedProxyChecker(secConfig.TrustedProxies)
 	extractManager := func(r *http.Request, w ...http.ResponseWriter) string {
