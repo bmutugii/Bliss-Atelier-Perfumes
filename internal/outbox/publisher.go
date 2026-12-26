@@ -17,10 +17,11 @@ type Publisher interface {
 
 // PublisherConfig configures the outbox dispatcher.
 type PublisherConfig struct {
-	PollInterval time.Duration
-	BatchSize    int
-	Destination  string
-	MaxRetries   int
+	PollInterval     time.Duration
+	BatchSize        int
+	Destination      string
+	MaxRetries       int
+	UnlimitedRetries bool
 }
 
 // DefaultPublisherConfig returns standard defaults.
@@ -59,7 +60,7 @@ func NewBackgroundPublisher(store EventStore, producer Publisher, cfg PublisherC
 	if cfg.Destination == "" {
 		cfg.Destination = DefaultDestination
 	}
-	if cfg.MaxRetries <= 0 {
+	if !cfg.UnlimitedRetries && cfg.MaxRetries <= 0 {
 		cfg.MaxRetries = DefaultMaxRetries
 	}
 	if logger == nil {
@@ -154,7 +155,11 @@ func (p *BackgroundPublisher) ProcessBatch(ctx context.Context) error {
 
 		if err := p.producer.Publish(ctx, routingKey, rec.ID, body); err != nil {
 			p.logger.WarnContext(msgCtx, "outbox_publish_unconfirmed", "event_id", rec.ID, "routing_key", routingKey, "error", err.Error())
-			_ = p.store.MarkFailed(ctx, rec.ID, err.Error(), p.cfg.MaxRetries)
+			maxRetries := p.cfg.MaxRetries
+			if p.cfg.UnlimitedRetries {
+				maxRetries = 0
+			}
+			_ = p.store.MarkFailed(ctx, rec.ID, err.Error(), maxRetries)
 			continue
 		}
 
