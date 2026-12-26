@@ -13,11 +13,11 @@ RUN go mod download && go mod verify
 COPY --from=templ /src/web ./web
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/ ./cmd/api ./cmd/worker ./cmd/migrate ./cmd/devstack ./cmd/web ./cmd/fakeprovider ./cmd/probe ./cmd/stock
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/ ./cmd/app ./cmd/migrate ./cmd/devstack ./cmd/fakeprovider ./cmd/stock
 
 FROM scratch AS runtime
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/ /app/
 USER 10001:10001
-EXPOSE 5001 8080
-ENTRYPOINT ["/app/api"]
+EXPOSE 8080
+ENTRYPOINT ["/app/app"]
