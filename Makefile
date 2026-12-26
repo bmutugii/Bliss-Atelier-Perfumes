@@ -2,7 +2,7 @@
 setup:
 	go run ./cmd/devstack secrets .local/dev
 build:
-	docker compose build db api frontend
+	docker compose build db app
 up:
 	docker compose up -d --wait
 down:

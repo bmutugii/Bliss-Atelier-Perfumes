@@ -6,9 +6,9 @@ Status: target design. Modular Go monolith is the initial application architectu
 
 ## Initial deployment units
 
-One Go module and one release train. API, worker and migration commands share business packages and versioned artifacts (consolidating into a single Go binary in Slice D of [simplification-plan.md](simplification-plan.md)). PostgreSQL is authoritative for orders, inventory, sessions, analytics read models, and transactional outbox/inbox tables; in-process stdlib caches (`catalog.MemoryCache` with PostgreSQL `LISTEN`/`NOTIFY` invalidation) and per-IP/route rate limiters handle catalog caching and abuse protection (Redis, RabbitMQ, and Kafka were removed in Slices B–C).
+One Go module, one release train, and one unified runtime binary (`cmd/app` serving Templ SSR pages, `/api/` HTTP routes, and bounded in-process background loops — consolidated in Slice D of [simplification-plan.md](simplification-plan.md)). PostgreSQL is authoritative for orders, inventory, sessions, analytics read models, and transactional outbox/inbox tables; in-process stdlib caches (`catalog.MemoryCache` with PostgreSQL `LISTEN`/`NOTIFY` invalidation) and per-IP/route rate limiters handle catalog caching and abuse protection (Redis, RabbitMQ, and Kafka were removed in Slices B–C).
 
-Prefer same-origin frontend/API HTTP routing; public TLS endpoint exposes storefront/API/provider callback. Database and internal metrics stay private. Admin authentication and metrics access remain protected. Historical local Kubernetes manifests were retired in Slice A of [simplification-plan.md](simplification-plan.md).
+Prefer same-origin frontend/API HTTP routing; public TLS endpoint exposes storefront/API/provider callback. Database stays private; Prometheus/Grafana scraping and the unauthenticated `/metrics` endpoint were retired under [simplification-plan.md](simplification-plan.md). Admin authentication remains protected. Historical local Kubernetes manifests were retired in Slice A of [simplification-plan.md](simplification-plan.md).
 
 ## Module ownership
 

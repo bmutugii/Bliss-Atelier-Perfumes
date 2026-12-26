@@ -9,7 +9,7 @@ Bliss Atelier Perfumes is a **Go + Templ + PostgreSQL** modular monolith serving
 | [Scope](scope.md) | Product boundaries, open owner decisions, and completion criteria |
 | [R01 decisions](release-scope-decisions.md) | Confirmed owner policies and release scope decisions |
 | [Architecture](architecture.md) | Current Go + Templ + PostgreSQL layout, boundaries, and workflows |
-| [Simplification plan](simplification-plan.md) | Phased plan (Slices A–D) to consolidate into 1 Go app + PostgreSQL |
+| [Simplification plan](simplification-plan.md) | Completed phased consolidation (Slices A–D) into 1 Go binary + PostgreSQL |
 | [Naming and code rules](naming-and-code-rules.md) | Go, frontend, SQL, API conventions, and the Proof-of-Need Rule |
 | [Shopper journey](shopper-journey.md) | Storefront browsing, cart, checkout, order tracking, and guest access |
 | [Admin operations](admin-operations.md) | Staff dashboard, RBAC permissions, exchanges, POS, and reports |

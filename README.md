@@ -7,15 +7,12 @@ Perfume storefront powered by a unified Go application root featuring Server-Sid
 The repository is organized as an idiomatic full-stack Go modular monolith:
 
 - **Repository Root**: Standard Go module (`github.com/dev-bramwel/Bliss-Atelier-Perfumes`) with top-level `Dockerfile`, `compose.yaml`, and `Makefile`.
-- **`cmd/`**: Entrypoints for each application service:
-  - `cmd/web`: Edge frontend server providing Templ SSR pages and reverse-proxying `/api/` requests to the API service.
-  - `cmd/api`: Core HTTP API serving catalog, health, and foundation endpoints.
+- **`cmd/`**: Entrypoints for the unified application and operational CLI utilities:
+  - `cmd/app`: Unified Go application binary serving Templ SSR pages (`/`), `/api/` HTTP routes, `/health/live` + `/health/ready`, in-process background workers (outbox dispatch, reservation expiry, payment reconciliation, retention sweeps), and the `probe` healthcheck subcommand.
   - `cmd/migrate`: Transactional SQL schema migration runner.
   - `cmd/devstack`: Local development bootstrap, secret generation, and image layer auditing.
   - `cmd/fakeprovider`: Deterministic local payment fixture for M-Pesa STK simulations.
   - `cmd/stock`: Inventory batch control and opening stock management CLI.
-  - `cmd/probe`: HTTP health probe for container healthchecks.
-  - `cmd/worker`: Background task worker foundation.
 - **`internal/`**: Private application domain packages (`catalog`, `config`, `database`, `httpapi`, `migration`, `process`, `provider`).
 - **`web/`**: Encapsulates all presentation logic:
   - `.templ` components for type-safe server-side rendering (`index`, `cart`, `checkout`, `layout`).
@@ -39,7 +36,7 @@ The containerized stack provides same-origin routing, private PostgreSQL with in
 # Generate local development credentials in .local/dev/
 make setup
 
-# Build Docker images (db, api, frontend)
+# Build Docker images (db, app)
 make build
 
 # Launch services in detached mode with healthchecks
