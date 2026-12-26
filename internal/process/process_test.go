@@ -118,7 +118,7 @@ func TestUnifiedHandler_WebAndAPIRoutes(t *testing.T) {
 		{"health ready", http.MethodGet, "/health/ready", 200, `"status":"ready"`, "no-store", true},
 		{"api health ready", http.MethodGet, "/api/health/ready", 200, `"status":"ready"`, "no-store", true},
 		{"api catalog", http.MethodGet, "/api/catalog", 200, "SSR Perfume", "no-store", true},
-		{"metrics", http.MethodGet, "/metrics", 200, "http_requests_total", "no-store", true},
+		{"metrics not publicly exposed", http.MethodGet, "/metrics", 404, "", "", false},
 		{"not found", http.MethodGet, "/unknown-page-not-found", 404, "", "", false},
 	}
 
