@@ -25,7 +25,6 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/delivery"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/exchanges"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/httpapi"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/migration"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/operations"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
@@ -238,24 +237,11 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		defer cancelWorker()
 
 		var msgWg sync.WaitGroup
-		if cfg.RabbitMQURL != "" {
-			msgWg.Add(1)
-			go func() {
-				defer msgWg.Done()
-				runMessagingWorker(workerCtx, pool, cfg.RabbitMQURL, logger)
-			}()
-		} else {
-			logger.Info("worker_messaging_disabled", "reason", "no_rabbitmq_url")
-		}
-		if len(cfg.KafkaBrokers) > 0 {
-			msgWg.Add(1)
-			go func() {
-				defer msgWg.Done()
-				runKafkaAnalyticsWorker(workerCtx, pool, cfg, logger)
-			}()
-		} else {
-			logger.Info("worker_kafka_analytics_disabled", "reason", "no_kafka_brokers")
-		}
+		msgWg.Add(1)
+		go func() {
+			defer msgWg.Done()
+			runInProcessOutboxWorkers(workerCtx, pool, cfg.IOTimeout, logger)
+		}()
 
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -377,185 +363,41 @@ func runRetentionSweep(ctx context.Context, orderStore interface {
 	}
 }
 
-func runMessagingWorker(ctx context.Context, pool *pgxpool.Pool, rabbitURL string, logger *slog.Logger) {
+func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, ioTimeout time.Duration, logger *slog.Logger) {
 	outboxStore := outbox.NewStore(pool)
-	backoff := 2 * time.Second
+	analyticsStore := analytics.NewStore(pool, analytics.DefaultConsumerGroup)
+	notifConsumer := worker.NewNotificationConsumer(pool, nil, logger)
 
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		client, err := messaging.Dial(rabbitURL)
-		if err != nil {
-			logger.Warn("messaging_connect_failed", "error", err.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
-			}
-		}
-
-		logger.Info("messaging_connected", "topology", messaging.ExchangeEvents)
-		backoff = 2 * time.Second
-
-		msgCtx, cancelMsg := context.WithCancel(ctx)
-		var wg sync.WaitGroup
-
-		pub := outbox.NewBackgroundPublisher(outboxStore, client, outbox.DefaultPublisherConfig(), logger)
-		cons := worker.NewNotificationConsumer(pool, client, logger)
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := pub.Start(msgCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("outbox_publisher_error", "error", err.Error())
-				cancelMsg()
-			}
-		}()
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := cons.Start(msgCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("notification_consumer_error", "error", err.Error())
-				cancelMsg()
-			}
-		}()
-
-		<-msgCtx.Done()
-		cancelMsg()
-		_ = client.Close()
-		wg.Wait()
-
-		if ctx.Err() != nil {
-			return
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
+	backfillCtx, cancelBackfill := context.WithTimeout(ctx, ioTimeout)
+	if backfilled, err := analyticsStore.BackfillToOutbox(backfillCtx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Warn("analytics_backfill_failed", "error", err.Error())
+	} else if backfilled > 0 {
+		logger.Info("analytics_backfill_enqueued", "count", backfilled)
 	}
-}
+	cancelBackfill()
 
-func runKafkaAnalyticsWorker(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, logger *slog.Logger) {
-	outboxStore := outbox.NewStore(pool)
-	analyticsStore := analytics.NewStore(pool, cfg.KafkaConsumerGroup)
-	kCfg := analytics.ClientConfig{
-		Brokers:       cfg.KafkaBrokers,
-		Topic:         cfg.KafkaTopic,
-		ConsumerGroup: cfg.KafkaConsumerGroup,
-		RetentionMs:   cfg.KafkaRetentionMs,
-		TLS:           cfg.KafkaTLS,
-		SASLMechanism: cfg.KafkaSASLMechanism,
-		SASLUsername:  cfg.KafkaSASLUsername,
-		SASLPassword:  cfg.KafkaSASLPassword,
-	}
-	backoff := 2 * time.Second
-
-	for {
-		if ctx.Err() != nil {
-			return
+	var wg sync.WaitGroup
+	notifPub := outbox.NewBackgroundPublisher(outboxStore, notifConsumer, outbox.DefaultPublisherConfig(), logger)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := notifPub.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("outbox_notifications_error", "error", err.Error())
 		}
+	}()
 
-		backfillCtx, cancelBackfill := context.WithTimeout(ctx, cfg.IOTimeout)
-		backfilled, bfErr := analyticsStore.BackfillToOutbox(backfillCtx)
-		cancelBackfill()
-		if bfErr != nil {
-			logger.Warn("kafka_backfill_failed", "error", bfErr.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
-			}
+	analyticsCfg := outbox.DefaultPublisherConfig()
+	analyticsCfg.Destination = outbox.DestinationKafka
+	analyticsPub := outbox.NewBackgroundPublisher(outboxStore, analyticsStore, analyticsCfg, logger)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := analyticsPub.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("outbox_analytics_error", "error", err.Error())
 		}
-		if backfilled > 0 {
-			logger.Info("kafka_backfill_enqueued", "count", backfilled)
-		}
+	}()
 
-		ensureCtx, cancelEnsure := context.WithTimeout(ctx, cfg.IOTimeout)
-		err := analytics.EnsureTopicWithConfig(ensureCtx, kCfg)
-		cancelEnsure()
-		if err != nil {
-			logger.Warn("kafka_ensure_topic_failed", "topic", cfg.KafkaTopic, "error", err.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
-			}
-		}
-
-		prod, err := analytics.NewProducerWithConfig(kCfg)
-		if err != nil {
-			logger.Warn("kafka_producer_init_failed", "error", err.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
-			}
-		}
-
-		logger.Info("kafka_analytics_connected", "topic", cfg.KafkaTopic, "group", cfg.KafkaConsumerGroup, "tls", cfg.KafkaTLS, "sasl", cfg.KafkaSASLMechanism != "")
-		backoff = 2 * time.Second
-
-		kCtx, cancelK := context.WithCancel(ctx)
-		var wg sync.WaitGroup
-
-		pubCfg := outbox.DefaultPublisherConfig()
-		pubCfg.Destination = outbox.DestinationKafka
-		pub := outbox.NewBackgroundPublisher(outboxStore, prod, pubCfg, logger)
-		cons := analytics.NewConsumerWithConfig(kCfg, analyticsStore, logger)
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := pub.Start(kCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("kafka_outbox_publisher_error", "error", err.Error())
-				cancelK()
-			}
-		}()
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := cons.Start(kCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("kafka_analytics_consumer_error", "error", err.Error())
-				cancelK()
-			}
-		}()
-
-		<-kCtx.Done()
-		cancelK()
-		_ = prod.Close()
-		wg.Wait()
-
-		if ctx.Err() != nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-	}
+	wg.Wait()
 }
 
 func startWorkerMetricsServer(listener net.Listener, ioTimeout time.Duration, ping httpapi.Ping, logger *slog.Logger) *http.Server {
