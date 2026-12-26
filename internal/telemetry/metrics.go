@@ -421,9 +421,7 @@ var (
 	DBPoolMaxConnections = DefaultRegistry.NewGauge("db_pool_max_connections", "Configured maximum database connection pool size.", nil)
 	DBPoolAcquireWait    = DefaultRegistry.NewCounter("db_pool_acquire_wait_duration_seconds_total", "Cumulative wait duration acquiring database connections.", nil)
 
-	// Redis Cache & Limits
-	RedisCacheOperationsTotal = DefaultRegistry.NewCounter("redis_cache_operations_total", "Total Redis cache operations.", []string{"cache", "operation"})
-	RateLimitEventsTotal      = DefaultRegistry.NewCounter("rate_limit_events_total", "Total rate limiting events.", []string{"bucket", "status"})
+	RateLimitEventsTotal = DefaultRegistry.NewCounter("rate_limit_events_total", "Total rate limiting events.", []string{"bucket", "status"})
 
 	// Payments & Financial Reconciliation
 	PaymentAttemptsTotal    = DefaultRegistry.NewCounter("payment_attempts_total", "Total payment attempts recorded.", []string{"provider", "status"})
