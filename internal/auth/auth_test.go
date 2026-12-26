@@ -505,7 +505,7 @@ func TestAuthServiceFullFlow(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
 	verifier := NewMockOIDCVerifier()
-	service := NewService(store, verifier, nil)
+	service := NewService(store, verifier)
 
 	// 1. Begin Login
 	authURL, bindingCookie, err := service.BeginLogin(ctx, "/admin", "127.0.0.1", "Mozilla/5.0")
@@ -731,7 +731,7 @@ func TestDeactivateSelfAndStaffReactivation(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
 	verifier := NewMockOIDCVerifier()
-	service := NewService(store, verifier, nil)
+	service := NewService(store, verifier)
 
 	// Create owner, employee, and customer
 	owner, _ := store.UpsertUserByGoogleSub(ctx, "sub-owner", "owner@blissatelier.com", "Owner User", "")
@@ -902,7 +902,7 @@ func TestCanManageInventory(t *testing.T) {
 func TestUpdateUserPermissions(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
-	service := NewService(store, nil, nil)
+	service := NewService(store, nil)
 
 	owner, _ := store.UpsertUserByGoogleSub(ctx, "sub-owner", "owner@blissatelier.com", "Owner User", "")
 	_ = store.UpdateUserRole(ctx, owner.ID, RoleOwner)
@@ -996,7 +996,7 @@ func TestUpdateUserPermissions(t *testing.T) {
 func TestListUsersPagePermissions(t *testing.T) {
 	ctx := context.Background()
 	store := newMemStore()
-	service := NewService(store, nil, nil)
+	service := NewService(store, nil)
 
 	owner, _ := store.UpsertUserByGoogleSub(ctx, "sub-owner-page", "owner-page@blissatelier.com", "Owner User", "")
 	_ = store.UpdateUserRole(ctx, owner.ID, RoleOwner)
