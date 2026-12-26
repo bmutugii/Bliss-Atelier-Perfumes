@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 )
 
 type mockDelivery struct {
@@ -34,12 +33,9 @@ func (m *mockDelivery) Nack(requeue bool) error { m.nacked = true; m.requeued = 
 func (m *mockDelivery) RejectToDLQ() error      { m.dlq = true; return nil }
 
 func TestNotificationConsumer_Deduplication(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
-		nil, // in-memory test without pool
-		fakeMessaging,
+		nil,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -85,12 +81,9 @@ func TestNotificationConsumer_Deduplication(t *testing.T) {
 }
 
 func TestNotificationConsumer_PoisonMessageToDLQ(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
 		nil,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -145,12 +138,9 @@ func TestNotificationConsumer_PoisonMessageToDLQ(t *testing.T) {
 }
 
 func TestNotificationConsumer_TransientFailureRequeued(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
 		nil,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -193,12 +183,9 @@ func TestNotificationConsumer_TransientFailureRequeued(t *testing.T) {
 }
 
 func TestNotificationConsumer_PoisonPayloadQuarantined(t *testing.T) {
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumer(
 		nil,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
@@ -253,12 +240,9 @@ func TestSyncDLQGauge_NilPool(t *testing.T) {
 
 func TestNotificationConsumer_PersistentInboxReplayAndDeduplication(t *testing.T) {
 	inbox := NewMemoryInboxStore()
-	fakeMessaging := messaging.NewFakeMessaging()
-	defer fakeMessaging.Close()
-
 	consumer := NewNotificationConsumerWithInbox(
 		inbox,
-		fakeMessaging,
+		nil,
 		slog.New(slog.NewTextHandler(os.Stdout, nil)),
 	)
 
