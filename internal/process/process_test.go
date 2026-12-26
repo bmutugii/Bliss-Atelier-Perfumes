@@ -114,3 +114,63 @@ func TestRunRetentionSweep(t *testing.T) {
 		t.Fatalf("expected retention_sweep_failed log, got: %s", log.String())
 	}
 }
+
+type mockAnalyticsBackfiller struct {
+	attempts        int
+	failUntil       int
+	backfilledCount int64
+	err             error
+}
+
+func (m *mockAnalyticsBackfiller) BackfillToOutbox(context.Context) (int64, error) {
+	m.attempts++
+	if m.attempts <= m.failUntil {
+		return 0, m.err
+	}
+	return m.backfilledCount, nil
+}
+
+func TestRunAnalyticsBackfillWithRetry(t *testing.T) {
+	var log bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&log, nil))
+	mock := &mockAnalyticsBackfiller{
+		failUntil:       2,
+		backfilledCount: 4,
+		err:             errors.New("transient db timeout"),
+	}
+
+	runAnalyticsBackfillWithRetry(context.Background(), mock, time.Second, 5*time.Millisecond, 10*time.Millisecond, logger)
+
+	if mock.attempts != 3 {
+		t.Fatalf("expected 3 backfill attempts, got %d", mock.attempts)
+	}
+	if !strings.Contains(log.String(), "analytics_backfill_failed") {
+		t.Fatalf("expected analytics_backfill_failed log, got: %s", log.String())
+	}
+	if !strings.Contains(log.String(), "analytics_backfill_enqueued") {
+		t.Fatalf("expected analytics_backfill_enqueued log, got: %s", log.String())
+	}
+}
+
+func TestRunAnalyticsBackfillWithRetry_StopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	mock := &mockAnalyticsBackfiller{
+		failUntil: 100,
+		err:       errors.New("db unavailable"),
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runAnalyticsBackfillWithRetry(ctx, mock, time.Second, 50*time.Millisecond, 100*time.Millisecond, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	}()
+
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("expected backfill retry loop to exit on context cancellation")
+	}
+}
