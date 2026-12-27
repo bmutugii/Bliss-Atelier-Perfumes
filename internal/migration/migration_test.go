@@ -27,6 +27,11 @@ func TestArchivedBaseline(t *testing.T) {
 	if checksum(steps()[0].sql) != "0bf265f9da0f9aaf07cb4a91e54efc03bad02aa33935806b1ba8d03d96226e49" {
 		t.Fatal("historical baseline changed; restore the archive instead of rewriting history")
 	}
+	for _, good := range []string{"status", "init", "adopt-legacy", "up", "deploy"} {
+		if !ValidCommand(good) {
+			t.Fatalf("expected valid command %q", good)
+		}
+	}
 	for _, bad := range []string{"down", "force", "reset", "", "UP"} {
 		if ValidCommand(bad) {
 			t.Fatal("unsafe command accepted")
@@ -197,6 +202,40 @@ func TestDisposableMigrations(t *testing.T) {
 		}
 		fails(t, pool, "init", "requires an empty")
 		fails(t, pool, "adopt-legacy", "already adopted")
+	})
+	t.Run("deploy initializes empty, upgrades pending, rejects legacy, and reconciles readiness", func(t *testing.T) {
+		reset(t, pool)
+		if got := run(t, pool, "deploy"); got.State != "current" {
+			t.Fatal(got)
+		}
+		var ready bool
+		if err := pool.QueryRow(context.Background(), "SELECT bliss_ops.schema_ready()").Scan(&ready); err != nil || !ready {
+			t.Fatalf("expected bliss_ops.schema_ready()=true after deploy init, got %v %v", ready, err)
+		}
+		if got := run(t, pool, "deploy"); got.State != "current" {
+			t.Fatal(got)
+		}
+		reset(t, pool)
+		if _, err := execute(context.Background(), pool, "init", steps()[:10]); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, pool, "deploy"); got.State != "current" {
+			t.Fatal(got)
+		}
+		if err := pool.QueryRow(context.Background(), "SELECT bliss_ops.schema_ready()").Scan(&ready); err != nil || !ready {
+			t.Fatalf("expected bliss_ops.schema_ready()=true after deploy upgrade, got %v %v", ready, err)
+		}
+		reset(t, pool)
+		legacy(t, pool, true)
+		fails(t, pool, "deploy", "adopt-legacy")
+		noLedger(t, pool)
+		run(t, pool, "adopt-legacy")
+		if got := run(t, pool, "deploy"); got.State != "current" {
+			t.Fatal(got)
+		}
+		if err := pool.QueryRow(context.Background(), "SELECT bliss_ops.schema_ready()").Scan(&ready); err != nil || !ready {
+			t.Fatalf("expected bliss_ops.schema_ready()=true after adopted deploy, got %v %v", ready, err)
+		}
 	})
 	for _, populated := range []bool{false, true} {
 		name := "empty legacy"
