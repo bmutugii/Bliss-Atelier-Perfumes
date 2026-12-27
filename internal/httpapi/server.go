@@ -129,6 +129,7 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	var operationsStore OperationsService
 	var exchangeStore ExchangeService
 	var reportStore ReportService
+	var alertsStore AlertsService
 
 	for _, d := range deps {
 		switch v := d.(type) {
@@ -154,6 +155,8 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 			exchangeStore = v
 		case ReportService:
 			reportStore = v
+		case AlertsService:
+			alertsStore = v
 		}
 	}
 
@@ -161,6 +164,7 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	paymentRetryLimiter := newMemoryLimiter(time.Minute, 5)
 	orderLookupLimiter := newMemoryLimiter(time.Minute, 30)
 	managerLimiter := newMemoryLimiter(time.Minute, 20)
+	alertsLimiter := newMemoryLimiter(time.Minute, 20)
 
 	proxyChecker := NewTrustedProxyChecker(secConfig.TrustedProxies)
 	extractManager := func(r *http.Request, w ...http.ResponseWriter) string {
@@ -244,6 +248,7 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	registerOperationsRoutes(mux, operationsStore, proxyChecker)
 	registerExchangeRoutes(mux, exchangeStore, proxyChecker)
 	registerReportRoutes(mux, reportStore, proxyChecker)
+	registerAlertsRoutes(mux, alertsStore, authService, proxyChecker, alertsLimiter, timeout)
 
 	catalogHandler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
