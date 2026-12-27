@@ -3,6 +3,8 @@ package catalog
 import (
 	"context"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,5 +168,94 @@ func TestSharedMemoryCache_CrossProcessInvalidationViaPostgresNotify(t *testing.
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for invalidation listener shutdown")
+	}
+}
+
+type countingProductReader struct {
+	calls    atomic.Int32
+	delay    time.Duration
+	products []Product
+}
+
+func (c *countingProductReader) Products(ctx context.Context) ([]Product, error) {
+	c.calls.Add(1)
+	if c.delay > 0 {
+		select {
+		case <-time.After(c.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return cloneProducts(c.products), nil
+}
+
+func TestCachedReader_SingleflightHitAndInvalidation(t *testing.T) {
+	ctx := context.Background()
+	store := &countingProductReader{
+		delay: 30 * time.Millisecond,
+		products: []Product{{
+			ID:        "p1",
+			Name:      "Amber Oud",
+			Images:    []string{"/img/amber.jpg"},
+			PriceKes:  2500,
+			Available: true,
+			Stock:     5,
+		}},
+	}
+	cache := NewMemoryCache(time.Minute)
+	reader := NewCachedReader(store, cache, 5*time.Second)
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := reader.Products(ctx)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(got) != 1 || got[0].ID != "p1" {
+				errs <- context.DeadlineExceeded
+				return
+			}
+			got[0].Images[0] = "/img/mutated.jpg"
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent CachedReader.Products failed: %v", err)
+	}
+	if got := store.calls.Load(); got != 1 {
+		t.Fatalf("expected 1 backend call during concurrent cold miss, got %d", got)
+	}
+
+	got, err := reader.Products(ctx)
+	if err != nil || len(got) != 1 || got[0].Images[0] != "/img/amber.jpg" {
+		t.Fatalf("expected warm isolated cache hit, got %+v err=%v", got, err)
+	}
+	if calls := store.calls.Load(); calls != 1 {
+		t.Fatalf("expected warm hit to avoid backend, got %d calls", calls)
+	}
+
+	if err := cache.Invalidate(ctx); err != nil {
+		t.Fatalf("Invalidate failed: %v", err)
+	}
+	if _, err := reader.Products(ctx); err != nil {
+		t.Fatalf("post-invalidation read failed: %v", err)
+	}
+	if calls := store.calls.Load(); calls != 2 {
+		t.Fatalf("expected backend refresh after invalidation, got %d calls", calls)
+	}
+
+	uncached := NewCachedReader(store, nil, 5*time.Second)
+	if _, err := uncached.Products(ctx); err != nil {
+		t.Fatalf("uncached read failed: %v", err)
+	}
+	if calls := store.calls.Load(); calls != 3 {
+		t.Fatalf("expected nil-cache reader to delegate directly, got %d calls", calls)
 	}
 }
