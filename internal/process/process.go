@@ -325,7 +325,7 @@ func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore http
 		runInProcessOutboxWorkers(ctx, pool, alertsStore, mailer, publicSiteURL, ioTimeout, logger)
 	}()
 
-	runPeriodicSweep(ctx, pool, orderStore, deliveryStore, reconciler, reportStore, logger)
+	runPeriodicSweep(ctx, pool, orderStore, deliveryStore, reconciler, reportStore, alertsStore, mailer, publicSiteURL, logger)
 	runRetentionSweep(ctx, retentionStore, logger)
 
 	ticker := time.NewTicker(30 * time.Second)
@@ -345,13 +345,13 @@ func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore http
 			cancel()
 		case <-ticker.C:
 			sweepCtx, cancel := context.WithTimeout(ctx, ioTimeout)
-			runPeriodicSweep(sweepCtx, pool, orderStore, deliveryStore, reconciler, reportStore, logger)
+			runPeriodicSweep(sweepCtx, pool, orderStore, deliveryStore, reconciler, reportStore, alertsStore, mailer, publicSiteURL, logger)
 			cancel()
 		}
 	}
 }
 
-func runPeriodicSweep(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, reconciler *reconciliation.Reconciler, reportStore *reports.Store, logger *slog.Logger) {
+func runPeriodicSweep(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, reconciler *reconciliation.Reconciler, reportStore *reports.Store, alertsStore *alerts.Store, mailer alerts.Mailer, publicSiteURL string, logger *slog.Logger) {
 	if released, err := orderStore.ReleaseExpired(ctx, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("reservation_sweep_failed", "error", err.Error())
 	} else if released > 0 {
@@ -383,6 +383,69 @@ func runPeriodicSweep(ctx context.Context, pool *pgxpool.Pool, orderStore httpap
 	if pool != nil {
 		if _, err := worker.SyncDLQGauge(ctx, pool); err != nil && !errors.Is(err, context.Canceled) {
 			logger.Error("dlq_gauge_sync_failed", "error", err.Error())
+		}
+	}
+	if alertsStore != nil {
+		runRestockAlertSweep(ctx, alertsStore, mailer, publicSiteURL, logger)
+	}
+}
+
+func runRestockAlertSweep(ctx context.Context, store *alerts.Store, mailer alerts.Mailer, publicSiteURL string, logger *slog.Logger) {
+	products, err := store.ListAvailableRestockProducts(ctx, mailer != nil)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			logger.Error("restock_alert_sweep_failed", "error", err.Error())
+		}
+		return
+	}
+	siteURL := strings.TrimRight(strings.TrimSpace(publicSiteURL), "/")
+	for _, p := range products {
+		signedIn, err := store.DispatchSignedInRestock(ctx, p.ProductID, p.ProductName, p.ProductSlug)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("restock_signed_in_dispatch_failed", "product_id", p.ProductID, "error", err.Error())
+			continue
+		}
+		productURL := ""
+		if siteURL != "" && p.ProductSlug != "" {
+			productURL = siteURL + "/products/" + p.ProductSlug
+		}
+		emailsSent := 0
+		for _, sub := range signedIn {
+			if mailer == nil {
+				continue
+			}
+			if mailErr := mailer.SendRestockAlert(ctx, sub.Email, p.ProductName, productURL); mailErr != nil {
+				logger.Warn("restock_email_failed", "product_id", p.ProductID, "subscription_id", sub.SubscriptionID, "error", mailErr.Error())
+				continue
+			}
+			emailsSent++
+		}
+		guestsNotified := 0
+		if mailer != nil {
+			guests, gErr := store.ListActiveGuestSubscribers(ctx, p.ProductID)
+			if gErr != nil && !errors.Is(gErr, context.Canceled) {
+				logger.Error("restock_guest_list_failed", "product_id", p.ProductID, "error", gErr.Error())
+				continue
+			}
+			for _, sub := range guests {
+				if mailErr := mailer.SendRestockAlert(ctx, sub.Email, p.ProductName, productURL); mailErr != nil {
+					logger.Warn("restock_guest_email_failed", "product_id", p.ProductID, "subscription_id", sub.SubscriptionID, "error", mailErr.Error())
+					continue
+				}
+				if markErr := store.MarkSubscriptionNotified(ctx, sub.SubscriptionID); markErr != nil {
+					logger.Warn("restock_guest_mark_notified_failed", "product_id", p.ProductID, "subscription_id", sub.SubscriptionID, "error", markErr.Error())
+					continue
+				}
+				emailsSent++
+				guestsNotified++
+			}
+		}
+		if len(signedIn) > 0 || guestsNotified > 0 {
+			logger.Info("restock_alert_sweep_dispatched",
+				"product_id", p.ProductID,
+				"subscribers_notified", len(signedIn)+guestsNotified,
+				"emails_sent", emailsSent,
+			)
 		}
 	}
 }
