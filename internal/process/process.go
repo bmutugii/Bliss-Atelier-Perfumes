@@ -84,7 +84,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	}
 	if command == "migrate" {
 		if len(args) != 1 || !migration.ValidCommand(args[0]) {
-			return errors.New("usage: migrate status|init|adopt-legacy|up")
+			return errors.New("usage: migrate status|init|adopt-legacy|up|deploy")
 		}
 		if cfg.DatabaseURL == "" {
 			return errors.New("GO_DATABASE_URL is required for migrate")
