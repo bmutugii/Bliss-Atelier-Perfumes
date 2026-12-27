@@ -79,13 +79,13 @@ func steps() []step {
 
 // ValidCommand prevents misspelled/unsafe commands before database IO.
 func ValidCommand(s string) bool {
-	return s == "status" || s == "init" || s == "adopt-legacy" || s == "up"
+	return s == "status" || s == "init" || s == "adopt-legacy" || s == "up" || s == "deploy"
 }
 
 // Run sanitizes all driver errors: PostgreSQL errors may contain customer values.
 func Run(ctx context.Context, pool *pgxpool.Pool, command string, timeout time.Duration) (Result, error) {
 	if !ValidCommand(command) {
-		return Result{}, errors.New("usage: migrate status|init|adopt-legacy|up")
+		return Result{}, errors.New("usage: migrate status|init|adopt-legacy|up|deploy")
 	}
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -247,6 +247,10 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 		if !ledger {
 			return Result{}, reject("up requires a Go ledger; first run init or adopt-legacy explicitly")
 		}
+	case "deploy":
+		if len(tables) != 0 && !ledger {
+			return Result{}, reject("legacy database requires explicit reviewed adopt-legacy before deploy")
+		}
 	}
 	if !ledger {
 		if _, err = tx.Exec(ctx, read("ledger.sql")); err != nil {
@@ -288,6 +292,11 @@ func execute(ctx context.Context, pool *pgxpool.Pool, command string, migrations
 			if !sameJSON(body, latest[name]) {
 				return Result{}, reject("post-migration schema mismatch; no changes applied")
 			}
+		}
+	}
+	if command == "deploy" {
+		if err = ensureRuntimeGrants(ctx, tx); err != nil {
+			return Result{}, err
 		}
 	}
 	if err = tx.Commit(ctx); err != nil {
