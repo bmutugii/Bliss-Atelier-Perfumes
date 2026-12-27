@@ -26,7 +26,8 @@ type SMTPConfig struct {
 }
 
 type SMTPMailer struct {
-	cfg SMTPConfig
+	cfg     SMTPConfig
+	timeout time.Duration
 }
 
 func NewSMTPMailer(cfg SMTPConfig) *SMTPMailer {
@@ -39,7 +40,7 @@ func NewSMTPMailer(cfg SMTPConfig) *SMTPMailer {
 	if strings.TrimSpace(cfg.From) == "" {
 		cfg.From = cfg.Username
 	}
-	return &SMTPMailer{cfg: cfg}
+	return &SMTPMailer{cfg: cfg, timeout: 15 * time.Second}
 }
 
 func (m *SMTPMailer) PublicSiteURL() string {
@@ -96,6 +97,20 @@ func (m *SMTPMailer) SendRestockAlert(ctx context.Context, toEmail, productName,
 		return errors.New("invalid SMTP sender address")
 	}
 
+	sendCtx := ctx
+	if sendCtx == nil {
+		sendCtx = context.Background()
+	}
+	var cancel context.CancelFunc
+	if _, hasDeadline := sendCtx.Deadline(); !hasDeadline {
+		timeout := m.timeout
+		if timeout <= 0 {
+			timeout = 15 * time.Second
+		}
+		sendCtx, cancel = context.WithTimeout(sendCtx, timeout)
+		defer cancel()
+	}
+
 	addr := net.JoinHostPort(m.cfg.Host, strconv.Itoa(m.cfg.Port))
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 
@@ -105,16 +120,21 @@ func (m *SMTPMailer) SendRestockAlert(ctx context.Context, toEmail, productName,
 			NetDialer: dialer,
 			Config:    &tls.Config{ServerName: m.cfg.Host, MinVersion: tls.VersionTLS12},
 		}
-		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
+		conn, err = tlsDialer.DialContext(sendCtx, "tcp", addr)
 	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", addr)
+		conn, err = dialer.DialContext(sendCtx, "tcp", addr)
 	}
 	if err != nil {
 		return fmt.Errorf("smtp dial failed: %w", err)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
+	if deadline, ok := sendCtx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	stopWatch := context.AfterFunc(sendCtx, func() {
+		_ = conn.SetDeadline(time.Now())
+		_ = conn.Close()
+	})
+	defer stopWatch()
 
 	client, err := smtp.NewClient(conn, m.cfg.Host)
 	if err != nil {
