@@ -1,0 +1,144 @@
+package alerts
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/migration"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestNormalizeEmail(t *testing.T) {
+	got, err := NormalizeEmail("  Buyer.One@Example.COM ")
+	if err != nil || got != "buyer.one@example.com" {
+		t.Fatalf("expected normalized email, got %q err=%v", got, err)
+	}
+	for _, bad := range []string{
+		"",
+		"not-an-email",
+		"Name <user@example.com>",
+		"user@localhost",
+		"user@.example.com",
+		"user@example..com",
+		"user@example.com\r\nBcc: evil@example.com",
+		strings.Repeat("a", 250) + "@example.com",
+	} {
+		if _, err := NormalizeEmail(bad); !errors.Is(err, ErrInvalidEmail) {
+			t.Fatalf("expected ErrInvalidEmail for %q, got %v", bad, err)
+		}
+	}
+}
+
+func TestSMTPMailerHelpers(t *testing.T) {
+	if m := NewSMTPMailer(SMTPConfig{}); m != nil {
+		t.Fatalf("expected nil mailer when host is empty, got %+v", m)
+	}
+	m := NewSMTPMailer(SMTPConfig{
+		Host:          "smtp.example.com",
+		Username:      "alerts@blissatelier.com",
+		Password:      "secret",
+		PublicSiteURL: "https://bliss.example.com/",
+	})
+	if m == nil || m.cfg.Port != 587 || m.cfg.From != "alerts@blissatelier.com" || m.PublicSiteURL() != "https://bliss.example.com" {
+		t.Fatalf("unexpected mailer defaults: %+v", m)
+	}
+	msg := string(buildRestockMessage(
+		"alerts@blissatelier.com",
+		"buyer@example.com",
+		"Oud\r\nBcc: injected@example.com",
+		"https://bliss.example.com/products/oud",
+	))
+	if strings.Contains(msg, "\r\nBcc:") {
+		t.Fatalf("header injection not sanitized: %s", msg)
+	}
+	if !strings.Contains(msg, "Shop now: https://bliss.example.com/products/oud") {
+		t.Fatalf("expected product URL in body: %s", msg)
+	}
+}
+
+func TestAlertsStoreLifecycle(t *testing.T) {
+	dsn := os.Getenv("GO_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("GO_TEST_DATABASE_URL not set; skipping database alerts test")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/bliss_foundation_test" {
+		t.Fatal("refusing non-test database")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	if _, err := pool.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migration.Run(ctx, pool, "init", 30*time.Second); err != nil {
+		t.Fatalf("migration init failed: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO public.app_user (id, google_sub, email, name, role) VALUES ('usr-alert-1', 'sub-alert-1', 'shopper@example.com', 'Shopper One', 'customer')`); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStore(pool)
+
+	sub, created, err := store.Subscribe(ctx, "p1", "", "Shopper@Example.com")
+	if err != nil || !created || sub.Email != "shopper@example.com" {
+		t.Fatalf("guest subscribe failed: sub=%+v created=%v err=%v", sub, created, err)
+	}
+
+	linked, created2, err := store.Subscribe(ctx, "p1", "usr-alert-1", "shopper@example.com")
+	if err != nil || created2 || linked.UserID != "usr-alert-1" || linked.ID != sub.ID {
+		t.Fatalf("expected idempotent link to user: sub=%+v created=%v err=%v", linked, created2, err)
+	}
+
+	if _, _, err := store.Subscribe(ctx, "does-not-exist", "usr-alert-1", "shopper@example.com"); !errors.Is(err, ErrProductNotFound) {
+		t.Fatalf("expected ErrProductNotFound, got %v", err)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE public.stock_control SET authority='replacement', reconciled_until=now()+interval '1 hour'; UPDATE public.catalog_product SET stock=5, opened=true WHERE id='p2'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Subscribe(ctx, "p2", "usr-alert-1", "shopper@example.com"); !errors.Is(err, ErrProductAlreadyAvailable) {
+		t.Fatalf("expected ErrProductAlreadyAvailable for in-stock p2, got %v", err)
+	}
+
+	list, err := store.ListAccountAlerts(ctx, "usr-alert-1")
+	if err != nil || len(list.Subscriptions) != 1 || list.UnreadCount != 0 {
+		t.Fatalf("unexpected initial account alerts: %+v err=%v", list, err)
+	}
+
+	notified, err := store.DispatchRestock(ctx, "p1", "Oud Royale", "oud-royale")
+	if err != nil || len(notified) != 1 || notified[0].Email != "shopper@example.com" || notified[0].UserID != "usr-alert-1" {
+		t.Fatalf("unexpected DispatchRestock result: %+v err=%v", notified, err)
+	}
+
+	listAfter, err := store.ListAccountAlerts(ctx, "usr-alert-1")
+	if err != nil || len(listAfter.Subscriptions) != 0 || len(listAfter.Notifications) != 1 || listAfter.UnreadCount != 1 {
+		t.Fatalf("unexpected post-dispatch alerts: %+v err=%v", listAfter, err)
+	}
+
+	marked, err := store.MarkNotificationRead(ctx, "usr-alert-1", listAfter.Notifications[0].ID)
+	if err != nil || !marked {
+		t.Fatalf("expected MarkNotificationRead=true, got %v err=%v", marked, err)
+	}
+	listRead, err := store.ListAccountAlerts(ctx, "usr-alert-1")
+	if err != nil || listRead.UnreadCount != 0 {
+		t.Fatalf("expected 0 unread after mark read, got %+v err=%v", listRead, err)
+	}
+
+	if _, _, err := store.Subscribe(ctx, "p3", "usr-alert-1", "shopper@example.com"); err != nil {
+		t.Fatalf("subscribe p3 failed: %v", err)
+	}
+	removed, err := store.Unsubscribe(ctx, "usr-alert-1", "p3")
+	if err != nil || !removed {
+		t.Fatalf("expected Unsubscribe=true, got %v err=%v", removed, err)
+	}
+}
