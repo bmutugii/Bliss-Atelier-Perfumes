@@ -194,18 +194,10 @@ func (s *Store) Apply(ctx context.Context, b Batch) (replayed bool, err error) {
 	if _, err = tx.Exec(ctx, `INSERT INTO public.stock_batch(id,digest,kind,actor,evidence) VALUES ($1,$2,$3,$4,$5)`, b.ID, digest, b.Kind, b.Actor, b.Evidence); err != nil {
 		return false, errors.New("stock batch write failed")
 	}
-	type restockedProduct struct {
-		id    string
-		name  string
-		slug  string
-		stock int
-	}
-	var restocked []restockedProduct
 	for _, l := range b.Lines {
-		var name, slug string
 		var stock int
 		var opened bool
-		if tx.QueryRow(ctx, `SELECT name,slug,stock,opened FROM public.catalog_product WHERE id=$1 FOR UPDATE`, l.ProductID).Scan(&name, &slug, &stock, &opened) != nil {
+		if tx.QueryRow(ctx, `SELECT stock,opened FROM public.catalog_product WHERE id=$1 FOR UPDATE`, l.ProductID).Scan(&stock, &opened) != nil {
 			return false, fmt.Errorf("unknown product mapping: %s", l.ProductID)
 		}
 		if b.Kind == "opening" && opened {
@@ -254,34 +246,9 @@ func (s *Store) Apply(ctx context.Context, b Batch) (replayed bool, err error) {
 		if _, err = tx.Exec(ctx, `INSERT INTO public.stock_entry(batch_id,product_id,delta,balance) VALUES ($1,$2,$3,$4)`, b.ID, l.ProductID, delta, balance); err != nil {
 			return false, errors.New("stock ledger write failed")
 		}
-		if (!opened || stock <= 0) && balance > 0 {
-			restocked = append(restocked, restockedProduct{id: l.ProductID, name: name, slug: slug, stock: balance})
-		}
 	}
 	if _, err = tx.Exec(ctx, `UPDATE public.stock_control SET reconciled_until=NULL WHERE $1 <> 'local_sale'`, b.Kind); err != nil {
 		return false, errors.New("stock approval update failed")
-	}
-	if len(restocked) > 0 {
-		var hasOutbox bool
-		if tx.QueryRow(ctx, `SELECT to_regclass('public.outbox_event') IS NOT NULL`).Scan(&hasOutbox) == nil && hasOutbox {
-			ob := outbox.NewStore(s.Pool)
-			now := time.Now().UTC()
-			for _, rp := range restocked {
-				env, envErr := events.NewEvent(events.TypeCatalogProductRestocked, rp.id, 1, telemetry.FromContext(ctx), events.CatalogProductRestockedPayload{
-					ProductID:   rp.id,
-					ProductName: rp.name,
-					ProductSlug: rp.slug,
-					NewStock:    rp.stock,
-					RestockedAt: now,
-				})
-				if envErr != nil {
-					return false, errors.New("restock notification enqueue failed")
-				}
-				if err := ob.Enqueue(ctx, tx, env, outbox.DefaultDestination); err != nil {
-					return false, errors.New("restock notification enqueue failed")
-				}
-			}
-		}
 	}
 	if tx.Commit(ctx) != nil {
 		return false, errors.New("stock commit uncertain; retry identical batch ID and content")
@@ -325,8 +292,13 @@ func (s *Store) Approve(ctx context.Context, actor, evidence string, until time.
 	if _, err = tx.Exec(ctx, `UPDATE public.stock_control SET authority='replacement',approved_by=$1,evidence=$2,reconciled_until=$3`, actor, evidence, until); err != nil {
 		return errors.New("stock approval failed")
 	}
-	var hasAlertsAndOutbox bool
-	if tx.QueryRow(ctx, `SELECT to_regclass('public.restock_subscription') IS NOT NULL AND to_regclass('public.outbox_event') IS NOT NULL`).Scan(&hasAlertsAndOutbox) == nil && hasAlertsAndOutbox {
+	var canEnqueueAlerts bool
+	if tx.QueryRow(ctx, `
+		SELECT to_regclass('public.restock_subscription') IS NOT NULL
+		   AND to_regclass('public.outbox_event') IS NOT NULL
+		   AND has_table_privilege('public.restock_subscription', 'SELECT')
+		   AND has_table_privilege('public.outbox_event', 'INSERT')
+	`).Scan(&canEnqueueAlerts) == nil && canEnqueueAlerts {
 		rows, qErr := tx.Query(ctx, `
 			SELECT p.id, p.name, p.slug, p.stock
 			FROM public.catalog_product p
