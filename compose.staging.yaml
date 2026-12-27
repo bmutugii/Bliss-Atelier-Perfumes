@@ -47,11 +47,11 @@ services:
 
   migrate:
     <<: *app
-    entrypoint: [/app/devstack]
-    command: [migrate]
+    entrypoint: [/app/migrate]
+    command: [deploy]
     environment:
-      BLISS_LOCAL_DEV: ${BLISS_LOCAL_DEV:-0}
       GO_DATABASE_URL_FILE: /run/secrets/migrator_url
+      GO_IO_TIMEOUT: ${GO_MIGRATE_TIMEOUT:-30s}
     secrets: [migrator_url]
     depends_on:
       db: { condition: service_healthy }

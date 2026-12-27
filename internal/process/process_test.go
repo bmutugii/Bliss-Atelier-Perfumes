@@ -44,7 +44,7 @@ func TestConfigFailsWithoutSecretDisclosure(t *testing.T) {
 }
 
 func TestMigrationCommandValidation(t *testing.T) {
-	for _, args := range [][]string{nil, {"down"}, {"force"}, {"up", "extra"}, {"init"}, {"adopt-legacy"}, {"up"}, {"status"}} {
+	for _, args := range [][]string{nil, {"down"}, {"force"}, {"up", "extra"}, {"init"}, {"adopt-legacy"}, {"up"}, {"status"}, {"deploy"}} {
 		var log bytes.Buffer
 		if Run(context.Background(), "migrate", args, func(string) string { return "" }, &log) != 1 {
 			t.Fatal("invalid command or missing database accepted")

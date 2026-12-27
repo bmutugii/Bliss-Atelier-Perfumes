@@ -130,55 +130,8 @@ func migrate() error {
 		}
 	}
 	defer pool.Close()
-	state, err := migration.Run(ctx, pool, "status", 15*time.Second)
-	if err != nil {
+	if _, err = migration.Run(ctx, pool, "deploy", 15*time.Second); err != nil {
 		return err
-	}
-	command := "up"
-	if state.State == "empty" {
-		command = "init"
-	} else if state.State != "current" && state.State != "pending" {
-		return errors.New("legacy database requires explicit reviewed adoption outside local bootstrap")
-	}
-	if _, err = migration.Run(ctx, pool, command, 15*time.Second); err != nil {
-		return err
-	}
-	// This local-only capability exposes one boolean, not history rows, to runtime.
-	predicate := migration.LedgerPredicate()
-	sql := `GRANT USAGE ON SCHEMA public TO bliss_runtime;
- GRANT SELECT,INSERT,UPDATE,DELETE ON public."Order",public."MpesaTransaction" TO bliss_runtime;
- GRANT SELECT,INSERT,UPDATE,DELETE ON public.order_item,public.stock_reservation,public.stock_reservation_item,public.order_fulfillment,public.delivery_quote,public.guest_order_access,public.idempotency_key,public.payment_attempt,public.outbox_event,public.inbox_message,public.payment_exception,public.payment_audit_ledger,public.order_assignment TO bliss_runtime;
- GRANT SELECT,UPDATE(stock) ON public.catalog_product TO bliss_runtime;
- GRANT SELECT ON public.catalog_settings,public.stock_control TO bliss_runtime;
- GRANT INSERT ON public.stock_batch,public.stock_entry TO bliss_runtime;
- CREATE SCHEMA IF NOT EXISTS bliss_ops;
- REVOKE ALL ON SCHEMA bliss_ops FROM PUBLIC;
- GRANT USAGE ON SCHEMA bliss_ops TO bliss_runtime;
- CREATE OR REPLACE FUNCTION bliss_ops.schema_ready() RETURNS boolean
- LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
- SELECT ` + predicate + `
- FROM public.bliss_schema_migrations $$;
- REVOKE ALL ON FUNCTION bliss_ops.schema_ready() FROM PUBLIC;
- GRANT EXECUTE ON FUNCTION bliss_ops.schema_ready() TO bliss_runtime;
- DO $$
- BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'bliss_catalog') THEN
-   GRANT USAGE ON SCHEMA public TO bliss_catalog;
-   GRANT SELECT ON public.catalog_product,public.catalog_settings,public.stock_control TO bliss_catalog;
-   GRANT USAGE ON SCHEMA bliss_ops TO bliss_catalog;
-   GRANT EXECUTE ON FUNCTION bliss_ops.schema_ready() TO bliss_catalog;
-  END IF;
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'bliss_stock_operator') THEN
-   GRANT USAGE ON SCHEMA public TO bliss_stock_operator;
-   GRANT SELECT ON public.catalog_product,public.stock_control,public.stock_batch,public.stock_entry,public.stock_approval,public.stock_reservation,public.stock_reservation_item TO bliss_stock_operator;
-   GRANT SELECT(id, email, role, is_active, can_manage_inventory) ON public.app_user TO bliss_stock_operator;
-   GRANT UPDATE(stock,opened) ON public.catalog_product TO bliss_stock_operator;
-   GRANT UPDATE ON public.stock_control TO bliss_stock_operator;
-   GRANT INSERT ON public.stock_batch,public.stock_entry,public.stock_approval TO bliss_stock_operator;
-  END IF;
- END $$;`
-	if _, err = pool.Exec(ctx, sql); err != nil {
-		return errors.New("local schema grants failed")
 	}
 	fmt.Println("local migration, runtime and catalog grants complete")
 	return nil
