@@ -347,7 +347,87 @@ func (s *Store) MarkAllRead(ctx context.Context, userID string) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
-func (s *Store) DispatchRestock(ctx context.Context, productID, productName, productSlug string) ([]NotifiedSubscriber, error) {
+type AvailableProduct struct {
+	ProductID   string
+	ProductName string
+	ProductSlug string
+}
+
+func (s *Store) IsProductAvailable(ctx context.Context, productID string) (bool, error) {
+	if s == nil || s.Pool == nil {
+		return false, ErrUnavailable
+	}
+	productID = strings.TrimSpace(productID)
+	if productID == "" {
+		return false, nil
+	}
+	var available bool
+	err := s.Pool.QueryRow(ctx, `
+		SELECT (i.authority = 'replacement' AND coalesce(i.reconciled_until > now(), false) AND p.opened AND
+		 (p.stock - coalesce((
+			SELECT sum(ri.quantity)
+			FROM public.stock_reservation_item ri
+			JOIN public.stock_reservation r ON r.id = ri.reservation_id
+			WHERE ri.product_id = p.id AND r.status = 'active' AND r.expires_at > now()
+		 ), 0)) > 0)
+		FROM public.catalog_product p
+		CROSS JOIN public.stock_control i
+		WHERE p.id = $1
+	`, productID).Scan(&available)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("alerts: check product availability: %w", err)
+	}
+	return available, nil
+}
+
+func (s *Store) ListAvailableRestockProducts(ctx context.Context, includeGuests bool) ([]AvailableProduct, error) {
+	if s == nil || s.Pool == nil {
+		return nil, ErrUnavailable
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT p.id, p.name, p.slug
+		FROM public.catalog_product p
+		CROSS JOIN public.stock_control i
+		LEFT JOIN (
+			SELECT ri.product_id, sum(ri.quantity) AS reserved
+			FROM public.stock_reservation_item ri
+			JOIN public.stock_reservation r ON r.id = ri.reservation_id
+			WHERE r.status = 'active' AND r.expires_at > now()
+			GROUP BY ri.product_id
+		) res ON res.product_id = p.id
+		WHERE i.authority = 'replacement'
+		  AND coalesce(i.reconciled_until > now(), false)
+		  AND p.opened = true
+		  AND (p.stock - coalesce(res.reserved, 0)) > 0
+		  AND EXISTS (
+			SELECT 1 FROM public.restock_subscription rs
+			WHERE rs.product_id = p.id
+			  AND rs.status = 'active'
+			  AND ($1::boolean OR rs.user_id IS NOT NULL)
+		  )
+	`, includeGuests)
+	if err != nil {
+		return nil, fmt.Errorf("alerts: list available restock products: %w", err)
+	}
+	defer rows.Close()
+	var products []AvailableProduct
+	for rows.Next() {
+		var p AvailableProduct
+		if err := rows.Scan(&p.ProductID, &p.ProductName, &p.ProductSlug); err != nil {
+			return nil, fmt.Errorf("alerts: scan available restock product: %w", err)
+		}
+		products = append(products, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("alerts: iterate available restock products: %w", err)
+	}
+	return products, nil
+}
+
+func (s *Store) DispatchSignedInRestock(ctx context.Context, productID, productName, productSlug string) ([]NotifiedSubscriber, error) {
 	if s == nil || s.Pool == nil {
 		return nil, ErrUnavailable
 	}
@@ -369,24 +449,24 @@ func (s *Store) DispatchRestock(ctx context.Context, productID, productName, pro
 	rows, err := tx.Query(ctx, `
 		UPDATE public.restock_subscription
 		SET status = 'notified', notified_at = now()
-		WHERE product_id = $1 AND status = 'active'
-		RETURNING id, coalesce(user_id, ''), email
+		WHERE product_id = $1 AND status = 'active' AND user_id IS NOT NULL
+		RETURNING id, user_id, email
 	`, productID)
 	if err != nil {
-		return nil, fmt.Errorf("alerts: update restock subscriptions: %w", err)
+		return nil, fmt.Errorf("alerts: update signed-in restock subscriptions: %w", err)
 	}
 	var notified []NotifiedSubscriber
 	for rows.Next() {
 		var sub NotifiedSubscriber
 		if err := rows.Scan(&sub.SubscriptionID, &sub.UserID, &sub.Email); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("alerts: scan notified subscriber: %w", err)
+			return nil, fmt.Errorf("alerts: scan signed-in subscriber: %w", err)
 		}
 		notified = append(notified, sub)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, fmt.Errorf("alerts: iterate notified subscribers: %w", err)
+		return nil, fmt.Errorf("alerts: iterate signed-in subscribers: %w", err)
 	}
 	rows.Close()
 
@@ -410,9 +490,63 @@ func (s *Store) DispatchRestock(ctx context.Context, productID, productName, pro
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("alerts: commit restock dispatch: %w", err)
+		return nil, fmt.Errorf("alerts: commit signed-in restock dispatch: %w", err)
 	}
 	return notified, nil
+}
+
+func (s *Store) ListActiveGuestSubscribers(ctx context.Context, productID string) ([]NotifiedSubscriber, error) {
+	if s == nil || s.Pool == nil {
+		return nil, ErrUnavailable
+	}
+	productID = strings.TrimSpace(productID)
+	if productID == "" {
+		return nil, ErrProductNotFound
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id, email
+		FROM public.restock_subscription
+		WHERE product_id = $1 AND status = 'active' AND user_id IS NULL
+		ORDER BY created_at ASC
+	`, productID)
+	if err != nil {
+		return nil, fmt.Errorf("alerts: list active guest subscribers: %w", err)
+	}
+	defer rows.Close()
+	var guests []NotifiedSubscriber
+	for rows.Next() {
+		var sub NotifiedSubscriber
+		if err := rows.Scan(&sub.SubscriptionID, &sub.Email); err != nil {
+			return nil, fmt.Errorf("alerts: scan guest subscriber: %w", err)
+		}
+		guests = append(guests, sub)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("alerts: iterate guest subscribers: %w", err)
+	}
+	return guests, nil
+}
+
+func (s *Store) MarkSubscriptionNotified(ctx context.Context, subscriptionID string) error {
+	if s == nil || s.Pool == nil {
+		return ErrUnavailable
+	}
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	if subscriptionID == "" {
+		return nil
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		UPDATE public.restock_subscription
+		SET status = 'notified', notified_at = now()
+		WHERE id = $1 AND status = 'active'
+	`, subscriptionID); err != nil {
+		return fmt.Errorf("alerts: mark subscription notified: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) DispatchRestock(ctx context.Context, productID, productName, productSlug string) ([]NotifiedSubscriber, error) {
+	return s.DispatchSignedInRestock(ctx, productID, productName, productSlug)
 }
 
 func rollback(tx pgx.Tx) {
