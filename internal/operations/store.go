@@ -13,7 +13,10 @@ import (
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/auth"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/delivery"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/outbox"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -303,9 +306,10 @@ func (s *Store) Restock(ctx context.Context, actor *auth.User, batchID, productI
 		return nil, fmt.Errorf("failed to query stock history: %w", err)
 	}
 
+	var productName, productSlug string
 	var currentStock int
 	var opened bool
-	err = tx.QueryRow(ctx, `SELECT stock, opened FROM public.catalog_product WHERE id=$1 FOR UPDATE`, productID).Scan(&currentStock, &opened)
+	err = tx.QueryRow(ctx, `SELECT name, slug, stock, opened FROM public.catalog_product WHERE id=$1 FOR UPDATE`, productID).Scan(&productName, &productSlug, &currentStock, &opened)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrProductNotFound
 	}
@@ -377,6 +381,25 @@ func (s *Store) Restock(ctx context.Context, actor *auth.User, batchID, productI
 		"kind":       batchKind,
 	}); err != nil {
 		return nil, fmt.Errorf("failed to record audit: %w", err)
+	}
+
+	if quantity > 0 && currentStock-activeReserved <= 0 && newStock-activeReserved > 0 {
+		var hasOutbox bool
+		if outboxErr := tx.QueryRow(ctx, `SELECT to_regclass('public.outbox_event') IS NOT NULL`).Scan(&hasOutbox); outboxErr == nil && hasOutbox {
+			env, envErr := events.NewEvent(events.TypeCatalogProductRestocked, productID, 1, telemetry.FromContext(ctx), events.CatalogProductRestockedPayload{
+				ProductID:   productID,
+				ProductName: productName,
+				ProductSlug: productSlug,
+				NewStock:    newStock - activeReserved,
+				RestockedAt: time.Now().UTC(),
+			})
+			if envErr != nil {
+				return nil, fmt.Errorf("failed to build restock event: %w", envErr)
+			}
+			if enqErr := outbox.NewStore(s.Pool).Enqueue(ctx, tx, env, outbox.DefaultDestination); enqErr != nil {
+				return nil, fmt.Errorf("failed to enqueue restock event: %w", enqErr)
+			}
+		}
 	}
 
 	if err = tx.Commit(ctx); err != nil {
