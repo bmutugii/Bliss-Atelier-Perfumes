@@ -12,7 +12,7 @@ Covers promoting verified CI container images to staging/production (`compose.st
 ## 2. Isolated Secrets & Single-Writer Guard
 - Store environment secrets outside the repository in `$BLISS_SECRET_DIR` (`0400` permissions) and GitHub `staging` / `production` environments — never reuse `.local/dev` secrets or PR workflow tokens.
 - `compose.staging.yaml` excludes both `legacy/` (Express) and `fake-provider` so there are **no** concurrent legacy/Go database writers and **no** shadow STK initiation.
-- Set `BLISS_LOCAL_DEV=0` in staging/production so `migrate` requires pre-provisioned least-privilege roles (`bliss_migrator`, `bliss_runtime`, `bliss_catalog`) under advisory lock `477418744910`.
+- `compose.staging.yaml` runs the standalone `/app/migrate deploy` job using pre-provisioned least-privilege roles (`bliss_migrator`, `bliss_runtime`, `bliss_catalog`) under advisory locks `477418744910` and `72707369` without `BLISS_LOCAL_DEV=1` or `devstack migrate`.
 
 ## 3. Same-Origin HTTPS / Cloudflare Edge Routing
 - `proxy` (`infra/docker/Caddyfile`) routes storefront, `/health/*`, and `/api/*` traffic to the unified `app:8080` service on a single origin, blocks `/metrics` at the edge (`404`), and preserves M-Pesa/NCBA callbacks (`/api/mpesa/callback`, `/api/payments/ncba/ipn`) and Google OAuth (`/api/auth/google/callback`).
