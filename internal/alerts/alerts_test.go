@@ -3,8 +3,10 @@ package alerts
 import (
 	"context"
 	"errors"
+	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +60,46 @@ func TestSMTPMailerHelpers(t *testing.T) {
 	}
 	if !strings.Contains(msg, "Shop now: https://bliss.example.com/products/oud") {
 		t.Fatalf("expected product URL in body: %s", msg)
+	}
+}
+
+func TestSMTPMailer_BoundedTimeoutOnStalledServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr == nil {
+			accepted <- conn
+		}
+	}()
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	m := NewSMTPMailer(SMTPConfig{
+		Host: host,
+		Port: port,
+		From: "alerts@blissatelier.com",
+	})
+	m.timeout = 150 * time.Millisecond
+
+	start := time.Now()
+	sendErr := m.SendRestockAlert(context.Background(), "buyer@example.com", "Oud Royale", "")
+	elapsed := time.Since(start)
+	select {
+	case c := <-accepted:
+		_ = c.Close()
+	default:
+	}
+	if sendErr == nil {
+		t.Fatal("expected error against stalled SMTP server")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected bounded SMTP timeout, took %v", elapsed)
 	}
 }
 
@@ -115,9 +157,26 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 		t.Fatalf("unexpected initial account alerts: %+v err=%v", list, err)
 	}
 
-	notified, err := store.DispatchRestock(ctx, "p1", "Oud Royale", "oud-royale")
+	guestSub, guestCreated, err := store.Subscribe(ctx, "p1", "", "guest.only@example.com")
+	if err != nil || !guestCreated {
+		t.Fatalf("guest-only subscribe failed: sub=%+v created=%v err=%v", guestSub, guestCreated, err)
+	}
+
+	notified, err := store.DispatchSignedInRestock(ctx, "p1", "Oud Royale", "oud-royale")
 	if err != nil || len(notified) != 1 || notified[0].Email != "shopper@example.com" || notified[0].UserID != "usr-alert-1" {
-		t.Fatalf("unexpected DispatchRestock result: %+v err=%v", notified, err)
+		t.Fatalf("unexpected DispatchSignedInRestock result: %+v err=%v", notified, err)
+	}
+
+	guests, err := store.ListActiveGuestSubscribers(ctx, "p1")
+	if err != nil || len(guests) != 1 || guests[0].Email != "guest.only@example.com" {
+		t.Fatalf("expected guest subscription to remain active pending email delivery, got %+v err=%v", guests, err)
+	}
+	if err := store.MarkSubscriptionNotified(ctx, guests[0].SubscriptionID); err != nil {
+		t.Fatalf("MarkSubscriptionNotified failed: %v", err)
+	}
+	guestsAfter, err := store.ListActiveGuestSubscribers(ctx, "p1")
+	if err != nil || len(guestsAfter) != 0 {
+		t.Fatalf("expected 0 active guests after marking notified, got %+v err=%v", guestsAfter, err)
 	}
 
 	listAfter, err := store.ListAccountAlerts(ctx, "usr-alert-1")
