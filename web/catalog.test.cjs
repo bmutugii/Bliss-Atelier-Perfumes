@@ -400,3 +400,508 @@ test("page scripts (app.js, cart.js, checkout.js) execute cleanly after shared.j
     "dashboard.js should run cleanly after shared.js",
   );
 });
+
+test("wishlist persistence, toggle, and moveToCart honor catalog freshness", () => {
+  const sharedCode = fs.readFileSync(__dirname + "/static/shared.js", "utf8");
+  const wishlistCode = fs.readFileSync(__dirname + "/static/wishlist.js", "utf8");
+  const storage = {};
+  const sampleCatalog = [
+    {
+      id: "p1",
+      name: "Arabian Wood",
+      slug: "arabian-wood",
+      category: "Woody",
+      gender: "Unisex",
+      notes: "Sandalwood, Cedar",
+      priceKes: 2500,
+      available: true,
+      images: ["img/arabian%20wood.jpeg"],
+    },
+    {
+      id: "p2",
+      name: "Velvet Oud",
+      slug: "velvet-oud",
+      category: "Oriental",
+      gender: "Unisex",
+      notes: "Oud, Rose",
+      priceKes: 2500,
+      available: false,
+      images: ["img/velvet%20oud.jpeg"],
+    },
+  ];
+
+  function makeWishlistContext(withCatalog) {
+    const doc = createMockDOM(withCatalog ? sampleCatalog : null);
+    const origGetById = doc.getElementById.bind(doc);
+    doc.getElementById = (id) => {
+      if (id === "cart-toast") return null;
+      return origGetById(id);
+    };
+    const origCreateElement = doc.createElement.bind(doc);
+    doc.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      el.querySelector = () => ({ textContent: "" });
+      el.classList = { add: () => {}, remove: () => {} };
+      return el;
+    };
+    if (!doc.body) {
+      doc.body = { appendChild: () => {} };
+    } else if (!doc.body.appendChild) {
+      doc.body.appendChild = () => {};
+    }
+    return vm.createContext({
+      document: doc,
+      window: {
+        location: { href: "" },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+      },
+      localStorage: {
+        getItem: (k) => (k in storage ? storage[k] : null),
+        setItem: (k, v) => {
+          storage[k] = String(v);
+        },
+        removeItem: (k) => {
+          delete storage[k];
+        },
+      },
+      setTimeout: () => {},
+      setInterval: () => {},
+      AbortSignal,
+      CustomEvent: class {
+        constructor(t, init) {
+          this.type = t;
+          this.detail = init && init.detail;
+        }
+      },
+      Event: class {
+        constructor(t) {
+          this.type = t;
+        }
+      },
+      Date,
+      fetch: async () => ({ ok: true, json: async () => ({ products: sampleCatalog }) }),
+      console,
+    });
+  }
+
+  const ctx = makeWishlistContext(true);
+  vm.runInContext(sharedCode, ctx);
+  assert.doesNotThrow(() => vm.runInContext(wishlistCode, ctx));
+
+  assert.strictEqual(vm.runInContext('toggleWishlist("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext("wishlistCount()", ctx), 1);
+
+  assert.strictEqual(vm.runInContext('toggleWishlist("p2")', ctx), true);
+  assert.strictEqual(vm.runInContext("wishlistCount()", ctx), 2);
+  assert.strictEqual(vm.runInContext('moveToCart("p2")', ctx), false);
+  assert.strictEqual(vm.runInContext('isWishlisted("p2")', ctx), true);
+
+  assert.strictEqual(vm.runInContext('moveToCart("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), false);
+  assert.strictEqual(vm.runInContext("cart.p1", ctx), 1);
+
+  vm.runInContext('PRODUCTS[0].stock = 1; toggleWishlist("p1")', ctx);
+  assert.strictEqual(vm.runInContext('moveToCart("p1")', ctx), false);
+  assert.strictEqual(vm.runInContext('isWishlisted("p1")', ctx), true);
+  assert.strictEqual(vm.runInContext("cart.p1", ctx), 1);
+
+  vm.runInContext("clearWishlist()", ctx);
+  assert.strictEqual(vm.runInContext("wishlistCount()", ctx), 0);
+
+  const staleCtx = makeWishlistContext(false);
+  vm.runInContext(sharedCode, staleCtx);
+  vm.runInContext(wishlistCode, staleCtx);
+  vm.runInContext('toggleWishlist("p1")', staleCtx);
+  assert.strictEqual(vm.runInContext('moveToCart("p1")', staleCtx), false);
+});
+
+test("out-of-stock products can be added to cart and trigger restock notifications when available", () => {
+  const sharedCode = fs.readFileSync(__dirname + "/static/shared.js", "utf8");
+  const storage = {};
+  const dispatched = [];
+  const sentNotifications = [];
+  const doc = createMockDOM([
+    {
+      id: "p2",
+      name: "Velvet Oud",
+      category: "Oriental",
+      gender: "Unisex",
+      size: "30 ml",
+      notes: "Oud, Rose",
+      description: "Rich oud",
+      priceKes: 2500,
+      available: false,
+      stock: 0,
+      images: ["img/velvet%20oud.jpeg"],
+    },
+  ]);
+  const origGetById = doc.getElementById.bind(doc);
+  doc.getElementById = (id) => (id === "cart-toast" ? null : origGetById(id));
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    el.querySelector = () => ({ textContent: "" });
+    el.classList = { add: () => {}, remove: () => {} };
+    return el;
+  };
+  doc.body = { appendChild: () => {} };
+  doc.dispatchEvent = (evt) => {
+    dispatched.push(evt);
+  };
+
+  class MockNotification {
+    constructor(title, opts) {
+      sentNotifications.push({ title, opts });
+    }
+  }
+  MockNotification.permission = "granted";
+
+  const ctx = vm.createContext({
+    document: doc,
+    window: {
+      location: { href: "" },
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => {
+        storage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete storage[k];
+      },
+    },
+    Notification: MockNotification,
+    setTimeout: () => {},
+    setInterval: () => {},
+    AbortSignal,
+    CustomEvent: class {
+      constructor(t, init) {
+        this.type = t;
+        this.detail = init && init.detail;
+      }
+    },
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    Date,
+    fetch: async () => ({ ok: true, json: async () => ({ products: [] }) }),
+    console,
+  });
+
+  vm.runInContext(sharedCode, ctx);
+  vm.runInContext('addToCart("p2")', ctx);
+  assert.strictEqual(vm.runInContext("cart.p2", ctx), 1);
+  assert.strictEqual(vm.runInContext("cartAvailable()", ctx), false);
+  assert.deepStrictEqual(
+    JSON.parse(storage.bliss_restock_watch || "[]"),
+    ["p2"],
+  );
+
+  vm.runInContext("PRODUCTS[0].available = true; PRODUCTS[0].stock = 5;", ctx);
+  const notified = vm.runInContext("notifyRestockedProducts()", ctx);
+  assert.strictEqual(notified.length, 1);
+  assert.strictEqual(vm.runInContext("cartAvailable()", ctx), true);
+  assert.deepStrictEqual(
+    JSON.parse(storage.bliss_restock_watch || "[]"),
+    [],
+  );
+  assert.strictEqual(sentNotifications.length, 1);
+  assert.ok(dispatched.some((e) => e.type === "restockAvailable"));
+});
+
+test("account.js manages scoped delivery addresses and preferences cleanly", () => {
+  const accountCode = fs.readFileSync(__dirname + "/static/account.js", "utf8");
+  const storage = {};
+  const ctx = vm.createContext({
+    document: {
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+    window: {
+      addEventListener: () => {},
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => {
+        storage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete storage[k];
+      },
+    },
+    console,
+  });
+
+  assert.doesNotThrow(() => vm.runInContext(accountCode, ctx));
+
+  assert.strictEqual(vm.runInContext('getAccountStorageScope(null)', ctx), "guest");
+  assert.strictEqual(vm.runInContext('getAccountStorageScope({ id: "usr_1" })', ctx), "usr_1");
+
+  vm.runInContext(
+    'saveAddress({ id: "a1", label: "Home", recipient: "Amina", phone: "0712345678", area: "Nyali" }, "usr_1")',
+    ctx,
+  );
+  vm.runInContext(
+    'saveAddress({ id: "a2", label: "Office", recipient: "Amina", phone: "0712345678", area: "CBD", isDefault: true }, "usr_1")',
+    ctx,
+  );
+  const addrs = vm.runInContext('loadSavedAddresses("usr_1")', ctx);
+  assert.strictEqual(addrs.length, 2);
+  assert.strictEqual(addrs[0].id, "a2");
+  assert.strictEqual(addrs[0].isDefault, true);
+  assert.strictEqual(addrs[1].isDefault, false);
+
+  vm.runInContext('setDefaultAddress("a1", "usr_1")', ctx);
+  const afterDefault = vm.runInContext('loadSavedAddresses("usr_1")', ctx);
+  assert.strictEqual(afterDefault.find((a) => a.id === "a1").isDefault, true);
+  assert.strictEqual(afterDefault.find((a) => a.id === "a2").isDefault, false);
+
+  vm.runInContext('deleteAddress("a1", "usr_1")', ctx);
+  const afterDelete = vm.runInContext('loadSavedAddresses("usr_1")', ctx);
+  assert.strictEqual(afterDelete.length, 1);
+  assert.strictEqual(afterDelete[0].id, "a2");
+  assert.strictEqual(afterDelete[0].isDefault, true);
+
+  vm.runInContext(
+    'saveAccountPreferences({ notes: ["Woody", "Oriental"], deliveryOption: "pickup" }, "usr_1")',
+    ctx,
+  );
+  const prefs = vm.runInContext('loadAccountPreferences("usr_1")', ctx);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(prefs)), {
+    notes: ["Woody", "Oriental"],
+    deliveryOption: "pickup",
+  });
+
+  const brokenStorageCtx = vm.createContext({
+    document: {
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+    window: { addEventListener: () => {} },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    },
+    console,
+  });
+  vm.runInContext(accountCode, brokenStorageCtx);
+  assert.throws(
+    () =>
+      vm.runInContext(
+        'saveAddress({ label: "Home", recipient: "Amina", phone: "0712345678", area: "Nyali" }, "usr_1")',
+        brokenStorageCtx,
+      ),
+    /Browser storage is unavailable/,
+  );
+  assert.throws(
+    () =>
+      vm.runInContext(
+        'saveAccountPreferences({ notes: ["Woody"], deliveryOption: "delivery" }, "usr_1")',
+        brokenStorageCtx,
+      ),
+    /Browser storage is unavailable/,
+  );
+});
+
+test("order confirmation, tracking timeline, and 3-day dismissible sign-in prompt behave accurately", () => {
+  const confirmCode = fs.readFileSync(
+    __dirname + "/static/order-confirmation.js",
+    "utf8",
+  );
+  const trackCode = fs.readFileSync(
+    __dirname + "/static/order-tracking.js",
+    "utf8",
+  );
+  const shopperCode = fs.readFileSync(
+    __dirname + "/static/shopper.js",
+    "utf8",
+  );
+
+  const confirmCtx = vm.createContext({
+    document: { addEventListener: () => {} },
+    window: { addEventListener: () => {} },
+    URLSearchParams,
+    console,
+  });
+  vm.runInContext(confirmCode, confirmCtx);
+  assert.strictEqual(
+    vm.runInContext(
+      'resolveOrderIdFromLocation("/order/ord_42/confirmation", "", null)',
+      confirmCtx,
+    ),
+    "ord_42",
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'resolveOrderIdFromLocation("/order-confirmation", "?id=ord_99", { id: "ord_1" })',
+      confirmCtx,
+    ),
+    "ord_99",
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'extractOrderReceipt({}, { receiptNumber: "QWE12345" })',
+      confirmCtx,
+    ),
+    "QWE12345",
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'extractOrderReceipt({ latest_attempt: { providerReferenceId: "REF99" } }, {})',
+      confirmCtx,
+    ),
+    "REF99",
+  );
+  const confirmTotals = vm.runInContext(
+    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+    confirmCtx,
+  );
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(confirmTotals)), {
+    itemsSubtotal: 2500,
+    deliveryFee: 350,
+    grandTotal: 2850,
+  });
+  const courierTotals = vm.runInContext(
+    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+    confirmCtx,
+  );
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(courierTotals)), {
+    itemsSubtotal: 2500,
+    deliveryFee: 400,
+    grandTotal: 2900,
+  });
+
+  const trackCtx = vm.createContext({
+    document: { addEventListener: () => {} },
+    window: { addEventListener: () => {} },
+    URLSearchParams,
+    console,
+  });
+  vm.runInContext(trackCode, trackCtx);
+  const pickupPaidSteps = vm.runInContext(
+    'buildOrderTimeline({ delivery_option: "pickup", payment_status: "PAID", fulfillment_status: "fulfilled", created_at: "2026-12-20T10:00:00Z" }, { paymentStatus: "PAID" })',
+    trackCtx,
+  );
+  assert.strictEqual(pickupPaidSteps.length, 4);
+  assert.deepStrictEqual(
+    Array.from(pickupPaidSteps, (s) => s.state),
+    ["done", "done", "done", "done"],
+  );
+
+  const deliveryPendingSteps = vm.runInContext(
+    'buildOrderTimeline({ delivery_option: "delivery", payment_status: "PENDING", fulfillment_status: "unfulfilled", delivery_quote: { status: "pending", amount_kes: 350 } }, { paymentStatus: "PENDING" })',
+    trackCtx,
+  );
+  assert.deepStrictEqual(
+    Array.from(deliveryPendingSteps, (s) => s.state),
+    ["done", "active", "pending", "pending"],
+  );
+  assert.ok(deliveryPendingSteps[1].note.includes("KES 350"));
+  assert.strictEqual(
+    vm.runInContext(
+      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+      trackCtx,
+    ),
+    2850,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+      trackCtx,
+    ),
+    2900,
+  );
+
+  const storage = {};
+  const promptEl = { hidden: true };
+  const linkEl = { href: "" };
+  const shopperCtx = vm.createContext({
+    location: { pathname: "/", search: "" },
+    document: {
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      getElementById: (id) => {
+        if (id === "googleSignInPrompt") return promptEl;
+        if (id === "googleSignInPromptLink") return linkEl;
+        return null;
+      },
+    },
+    window: {
+      BlissConnection: { offline: false, dropped: () => {} },
+      addEventListener: () => {},
+      dispatchEvent: () => {},
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => {
+        storage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete storage[k];
+      },
+    },
+    AbortSignal,
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    fetch: async () => ({
+      ok: false,
+      status: 401,
+      headers: { get: () => "" },
+      json: async () => ({ error: "unauthenticated" }),
+    }),
+    crypto: { randomUUID: () => "uuid-1" },
+    Date,
+    console,
+  });
+  vm.runInContext(shopperCode, shopperCtx);
+  const now = 1_700_000_000_000;
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/", ${now})`,
+      shopperCtx,
+    ),
+    true,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt({ id: "usr_1" }, "/", ${now})`,
+      shopperCtx,
+    ),
+    false,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/dashboard", ${now})`,
+      shopperCtx,
+    ),
+    false,
+  );
+  vm.runInContext(`window.BlissShopper.dismissSignInPrompt(${now})`, shopperCtx);
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/", ${now + 2 * 24 * 60 * 60 * 1000})`,
+      shopperCtx,
+    ),
+    false,
+  );
+  assert.strictEqual(
+    vm.runInContext(
+      `window.BlissShopper.shouldShowSignInPrompt(null, "/", ${now + 3 * 24 * 60 * 60 * 1000 + 1000})`,
+      shopperCtx,
+    ),
+    true,
+  );
+});

@@ -1,0 +1,35 @@
+package web
+
+templ WishlistPage() {
+	<main class="wishlist-page">
+		<div class="wishlist-shell">
+			<div class="wishlist-header">
+				<div>
+					<p class="wishlist-eyebrow">Saved Collection</p>
+					<h1 class="wishlist-title">Your Wishlist</h1>
+				</div>
+				<div class="wishlist-header-actions">
+					<span class="wishlist-count-pill">
+						<span id="wishlistCount">0</span> saved
+					</span>
+					<button
+						id="clearWishlistBtn"
+						type="button"
+						class="wishlist-clear-btn"
+						disabled
+					>
+						Clear wishlist
+					</button>
+				</div>
+			</div>
+			<div id="wishlistGrid" class="wishlist-grid"></div>
+			<div id="wishlistEmpty" class="wishlist-empty" hidden>
+				<h2 class="wishlist-empty-title">Your wishlist is empty</h2>
+				<p class="wishlist-empty-copy">
+					Save fragrances as you explore the collection so you can revisit them anytime.
+				</p>
+				<a href="/#collection" class="wishlist-empty-cta">Explore Fragrances</a>
+			</div>
+		</div>
+	</main>
+}

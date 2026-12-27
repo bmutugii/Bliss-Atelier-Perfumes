@@ -31,7 +31,7 @@ func staffFixture(t *testing.T, role string) (*auth.Service, *testAuthStore, *ht
 	if err != nil {
 		t.Fatal(err)
 	}
-	return auth.NewService(store, auth.NewMockOIDCVerifier(), nil), store, &http.Cookie{Name: "bliss_session", Value: raw}, auth.GenerateCSRFToken(secret)
+	return auth.NewService(store, auth.NewMockOIDCVerifier()), store, &http.Cookie{Name: "bliss_session", Value: raw}, auth.GenerateCSRFToken(secret)
 }
 func newSessionAPI(t *testing.T, address string, timeout time.Duration, ping Ping, deps ...any) (*API, *http.Cookie, string) {
 	t.Helper()

@@ -78,24 +78,29 @@ function renderCart() {
     .map(([id, qty]) => {
       const p = getProduct(id);
       if (!p) return "";
+      const restockNotice = !p.available
+        ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — you will be notified when restocked</div>`
+        : "";
       return `
       <div class="atelier-card rounded-[14px] p-4 flex items-center justify-between gap-3 border border-[#4b4032] bg-[#241f19]">
         <div class="min-w-0">
           <div class="font-medium text-[#faf7f2] truncate">${escapeHTML(p.name)}</div>
           <div class="text-sm text-[#e6cfa9]">${escapeHTML(p.size)} • KES ${formatKes(p.priceKes)}</div>
           <div class="text-xs text-[#c8bba7]">${escapeHTML(p.gender ?? "Unisex")} • ${escapeHTML(p.category)} • ${escapeHTML(p.notes)}</div>
+          ${restockNotice}
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
-          <button class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-dec="${id}">−</button>
+          <button aria-label="Decrease quantity for ${escapeHTML(p.name)}" class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-dec="${id}">−</button>
           <input
+            aria-label="Quantity for ${escapeHTML(p.name)}"
             class="w-14 text-center atelier-input rounded-[8px] py-1 text-sm bg-[#1c1813] border border-[#72634e] text-[#faf7f2]"
             type="number"
             min="1"
             value="${qty}"
             data-qty="${id}"
           />
-          <button class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-inc="${id}">+</button>
+          <button aria-label="Increase quantity for ${escapeHTML(p.name)}" class="px-3 py-1 rounded-[8px] border border-[#72634e] bg-[#241f19] text-[#faf7f2] hover:bg-[#514534]" data-inc="${id}">+</button>
         </div>
       </div>`;
     })

@@ -218,3 +218,105 @@ func TestWebHandler_PrivacyNoticeRendered(t *testing.T) {
 		}
 	}
 }
+
+func TestWebHandler_WishlistRoute(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	for _, path := range []string{"/wishlist", "/wishlist.html"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{
+			`/static/wishlist.js`,
+			`data-wishlist-count`,
+			`id="wishlistGrid"`,
+			`id="wishlistEmpty"`,
+			`id="clearWishlistBtn"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s: expected %q in rendered HTML", path, want)
+			}
+		}
+	}
+}
+
+func TestWebHandler_DashboardLinksHiddenByDefault(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `href="/dashboard" data-staff-only hidden`) {
+		t.Fatalf("expected nav dashboard link to be hidden with data-staff-only")
+	}
+	if !strings.Contains(body, `class="account-dashboard" href="/dashboard" data-staff-only hidden`) {
+		t.Fatalf("expected account dropdown dashboard link to be hidden with data-staff-only")
+	}
+	if !strings.Contains(body, `id="googleSignInPrompt"`) {
+		t.Fatalf("expected dismissible googleSignInPrompt in layout")
+	}
+}
+
+func TestWebHandler_OrderConfirmationAndTrackingRoutes(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	cases := []struct {
+		path   string
+		script string
+		marker string
+	}{
+		{"/order/ord_123/confirmation", "/static/order-confirmation.js", `id="confirmationContent"`},
+		{"/order-confirmation", "/static/order-confirmation.js", `id="confirmationContent"`},
+		{"/order/ord_123/track", "/static/order-tracking.js", `id="trackingTimeline"`},
+		{"/track-order", "/static/order-tracking.js", `id="trackingTimeline"`},
+		{"/orders/track", "/static/order-tracking.js", `id="trackingTimeline"`},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", tc.path, rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("%s: expected Cache-Control no-store, got %q", tc.path, got)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, tc.script) {
+			t.Fatalf("%s: expected script %q", tc.path, tc.script)
+		}
+		if !strings.Contains(body, tc.marker) {
+			t.Fatalf("%s: expected marker %q", tc.path, tc.marker)
+		}
+	}
+}
+
+func TestWebHandler_AccountRoute(t *testing.T) {
+	h := Handler(&mockCatalog{})
+	for _, path := range []string{"/account", "/account.html"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{
+			`/static/account.js`,
+			`href="/account"`,
+			`id="panel-profile"`,
+			`id="panel-orders"`,
+			`id="panel-addresses"`,
+			`id="panel-preferences"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s: expected %q in rendered HTML", path, want)
+			}
+		}
+	}
+}

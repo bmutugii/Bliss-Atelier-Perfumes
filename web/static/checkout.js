@@ -193,6 +193,11 @@
         document.dispatchEvent(new Event("cartUpdated"));
         active.cartCleared = true;
         persist();
+        if (active.id && active.token) {
+          try {
+            sessionStorage.setItem("bliss_order_token_" + active.id, active.token);
+          } catch {}
+        }
         localStorage.removeItem("bliss_active_order");
         shop.profile();
       }
@@ -229,6 +234,16 @@
         : "Send a secure M-Pesa prompt to your phone.";
     }
     $("payOrder").hidden = paid() || !payable() || ambiguous() || expired();
+    if ($("viewConfirmationLink") && active?.id) {
+      $("viewConfirmationLink").href =
+        "/order/" + encodeURIComponent(active.id) + "/confirmation";
+      $("viewConfirmationLink").hidden = !paid();
+    }
+    if ($("trackOrderLink") && active?.id) {
+      $("trackOrderLink").href =
+        "/order/" + encodeURIComponent(active.id) + "/track";
+      $("trackOrderLink").hidden = false;
+    }
     $("payOrder").textContent = retry
       ? "Check and retry same payment request"
       : current === "FAILED" || latest?.status === "failed"

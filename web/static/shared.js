@@ -202,6 +202,7 @@ async function loadCatalog() {
     PRODUCTS = safe;
     catalogState = "ready";
     catalogLoadedAt = Date.now();
+    notifyRestockedProducts();
   } catch (error) {
     if (error instanceof TypeError || error.name === "TimeoutError")
       window.BlissConnection.dropped();
@@ -321,7 +322,7 @@ function buildWhatsAppMessage(extraLines = []) {
 // --------------------
 // CART TOAST NOTIFICATION
 // --------------------
-function showCartToast(productName) {
+function showCartToast(message, rawText = false) {
   let toast = document.getElementById("cart-toast");
   if (!toast) {
     toast = document.createElement("div");
@@ -332,10 +333,12 @@ function showCartToast(productName) {
       `<span></span>`;
     document.body.appendChild(toast);
   }
-  toast.querySelector("span").textContent = productName + " added to cart";
+  toast.querySelector("span").textContent = rawText
+    ? message
+    : message + " added to cart";
   if (toast._t) clearTimeout(toast._t);
   toast.classList.add("visible");
-  toast._t = setTimeout(() => toast.classList.remove("visible"), 2400);
+  toast._t = setTimeout(() => toast.classList.remove("visible"), 3200);
 }
 
 function trackFunnel(eventType, productId, eventId) {
@@ -367,27 +370,126 @@ function trackFunnel(eventType, productId, eventId) {
   } catch {}
 }
 
+const RESTOCK_WATCH_KEY = "bliss_restock_watch";
+
+function loadRestockWatch() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RESTOCK_WATCH_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    return raw.filter((id) => {
+      if (typeof id !== "string" || !id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  } catch {
+    return [];
+  }
+}
+
+function saveRestockWatch(ids) {
+  try {
+    localStorage.setItem(RESTOCK_WATCH_KEY, JSON.stringify(ids));
+  } catch {}
+}
+
+function watchRestock(id) {
+  const list = loadRestockWatch();
+  if (!list.includes(id)) {
+    list.push(id);
+    saveRestockWatch(list);
+  }
+}
+
+function unwatchRestock(id) {
+  const list = loadRestockWatch();
+  if (list.includes(id)) {
+    saveRestockWatch(list.filter((item) => item !== id));
+  }
+}
+
+function notifyRestockedProducts() {
+  const watched = loadRestockWatch();
+  if (watched.length === 0) return [];
+  const restocked = [];
+  const remaining = [];
+  for (const id of watched) {
+    const p = getProduct(id);
+    if (
+      p &&
+      p.available === true &&
+      (!Number.isInteger(p.stock) || p.stock > 0)
+    ) {
+      restocked.push(p);
+    } else {
+      remaining.push(id);
+    }
+  }
+  if (restocked.length === 0) return [];
+  saveRestockWatch(remaining);
+  const names = restocked.map((p) => p.name).join(", ");
+  showCartToast(`Back in stock: ${names} ready for checkout`, true);
+  if (
+    typeof Notification !== "undefined" &&
+    Notification.permission === "granted"
+  ) {
+    try {
+      new Notification("Bliss Atelier Restock", {
+        body: `${names} is now back in stock.`,
+      });
+    } catch {}
+  }
+  if (
+    typeof document !== "undefined" &&
+    typeof document.dispatchEvent === "function" &&
+    typeof CustomEvent !== "undefined"
+  ) {
+    document.dispatchEvent(
+      new CustomEvent("restockAvailable", { detail: { products: restocked } }),
+    );
+  }
+  return restocked;
+}
+
 function addToCart(id) {
-  if (!catalogFresh() || getProduct(id)?.available !== true) return;
-  if ((cart[id] || 0) >= Math.min(getProduct(id).stock ?? 100, 100)) return;
+  const p = getProduct(id);
+  if (!catalogFresh() || !p) return;
+  const isAvailable = p.available === true;
+  const maxQty = isAvailable ? Math.min(p.stock ?? 100, 100) : 100;
+  if ((cart[id] || 0) >= maxQty) return;
   cart[id] = (cart[id] || 0) + 1;
   saveCart(cart);
   document.dispatchEvent(new Event("cartUpdated"));
-  trackFunnel("cart_add", id);
-  const p = getProduct(id);
-  if (p) showCartToast(p.name);
+  if (isAvailable) {
+    trackFunnel("cart_add", id);
+    showCartToast(p.name);
+  } else {
+    watchRestock(id);
+    if (
+      typeof Notification !== "undefined" &&
+      Notification.permission === "default" &&
+      typeof Notification.requestPermission === "function"
+    ) {
+      try {
+        Notification.requestPermission().catch(() => {});
+      } catch {}
+    }
+    showCartToast(
+      `${p.name} added to cart — you will be notified when restocked`,
+      true,
+    );
+  }
 }
 
 function setQty(id, qty) {
-  if (qty > Math.min(getProduct(id)?.stock ?? 100, 100)) return;
-  if (
-    qty > (cart[id] || 0) &&
-    (!catalogFresh() || getProduct(id)?.available !== true)
-  )
-    return;
+  const p = getProduct(id);
+  const maxQty = p?.available === true ? Math.min(p.stock ?? 100, 100) : 100;
+  if (qty > maxQty) return;
+  if (qty > (cart[id] || 0) && (!catalogFresh() || !p)) return;
   if (!Number.isInteger(qty)) return;
   if (qty <= 0) {
     delete cart[id];
+    unwatchRestock(id);
   } else {
     cart[id] = qty;
   }
@@ -398,6 +500,7 @@ function setQty(id, qty) {
 function clearCart() {
   cart = {};
   saveCart(cart);
+  saveRestockWatch([]);
   document.dispatchEvent(new Event("cartUpdated"));
 }
 
@@ -445,3 +548,96 @@ document.querySelectorAll("[data-open-cart]").forEach((btn) => {
     if (e.key === "Escape" && !modal.hidden) closeModal();
   });
 })();
+
+const WISHLIST_STORAGE_KEY = "bliss_wishlist";
+
+function loadWishlist() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WISHLIST_STORAGE_KEY) || "[]");
+    if (!Array.isArray(saved)) return [];
+    const seen = new Set();
+    return saved.filter((id) => {
+      if (typeof id !== "string" || !/^p[0-9]+$/.test(id) || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  } catch {
+    return [];
+  }
+}
+
+function saveWishlist(list) {
+  localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(list));
+}
+
+let wishlist = loadWishlist();
+
+function getWishlist() {
+  return wishlist.slice();
+}
+
+function isWishlisted(id) {
+  return wishlist.includes(id);
+}
+
+function wishlistCount() {
+  return wishlist.length;
+}
+
+function toggleWishlist(id) {
+  if (typeof id !== "string" || !/^p[0-9]+$/.test(id)) return false;
+  if (wishlist.includes(id)) {
+    wishlist = wishlist.filter((item) => item !== id);
+  } else {
+    wishlist = [...wishlist, id];
+  }
+  saveWishlist(wishlist);
+  document.dispatchEvent(new Event("wishlistUpdated"));
+  return wishlist.includes(id);
+}
+
+function removeFromWishlist(id) {
+  if (!wishlist.includes(id)) return;
+  wishlist = wishlist.filter((item) => item !== id);
+  saveWishlist(wishlist);
+  document.dispatchEvent(new Event("wishlistUpdated"));
+}
+
+function clearWishlist() {
+  wishlist = [];
+  saveWishlist(wishlist);
+  document.dispatchEvent(new Event("wishlistUpdated"));
+}
+
+function updateWishlistBadges() {
+  const count = wishlistCount();
+  document.querySelectorAll("[data-wishlist-count]").forEach((el) => {
+    el.textContent = String(count);
+  });
+}
+
+function syncWishlistButtons() {
+  document.querySelectorAll("[data-wishlist-toggle]").forEach((btn) => {
+    const id = btn.dataset.wishlistToggle || "";
+    const active = isWishlisted(id);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+    btn.classList.toggle("is-wishlisted", active);
+  });
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest?.("[data-wishlist-toggle]");
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const id = btn.dataset.wishlistToggle;
+  if (id) toggleWishlist(id);
+});
+
+document.addEventListener("wishlistUpdated", () => {
+  updateWishlistBadges();
+  syncWishlistButtons();
+});
+document.addEventListener("catalogUpdated", syncWishlistButtons);
+updateWishlistBadges();
+syncWishlistButtons();

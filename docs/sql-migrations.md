@@ -16,6 +16,8 @@ go run ./cmd/migrate init
 go run ./cmd/migrate adopt-legacy
 # Subsequent deployments:
 go run ./cmd/migrate up
+# Automated staging/production rollout (initializes empty DB or applies pending steps, reconciles runtime/catalog grants, rejects unadopted legacy DBs):
+go run ./cmd/migrate deploy
 ```
 
 | Command        | Preconditions and behavior                                                                                                                                                 |
@@ -24,6 +26,7 @@ go run ./cmd/migrate up
 | `init`         | Empty `public` schema only. Creates the legacy baseline, catalog/stock schema and Go checksum ledger atomically. Does not fabricate Prisma history.                        |
 | `adopt-legacy` | Exact supported business schema and one verified successful `20261006120000_init` history record. Records baseline adoption without executing historical table creation.   |
 | `up`           | Requires an existing, verified Go ledger. Validates applied SQL checksums before running pending embedded transactional steps. Currently there are no post-baseline steps. |
+| `deploy`       | Safe rollout command for staging/production (`compose.staging.yaml`). Initializes an empty `public` schema or applies pending migrations on a verified Go ledger, reconciles least-privilege grants and `bliss_ops.schema_ready()`, and rejects unadopted legacy databases. |
 
 All commands acquire Go lock `477418744910` and Prisma lock `72707369`. Lock contention fails immediately. Existing tables are locked with `SHARE ROW EXCLUSIVE NOWAIT` to prevent data/schema changes during verification and inventory. Even `status` briefly excludes writes; perform inventory/adoption during a maintenance window with writers stopped. `GO_IO_TIMEOUT` bounds the whole migration attempt (default 5s, maximum 1m), with PostgreSQL 17 statement/transaction timeouts bounding server work too. Increase it within its supported range for the controlled operation. A canceled client's locks can remain briefly while the server finishes rollback; a busy retry must stop safely and be retried after release. Large future changes need a separately designed timeout/backfill strategy.
 
@@ -70,7 +73,7 @@ For `adopt-legacy`, existing ownership and grants are preserved: verify the same
 
 `npm start` generates the Prisma client and starts Express; it no longer deploys migrations. For an explicitly legacy-only database before adoption, run `npx prisma migrate deploy` manually using its legacy `DATABASE_URL`, then inspect it. Never run that command on an adopted or Go-initialized database. Go-initialized databases intentionally have no fabricated `_prisma_migrations` history.
 
-After adoption, all schema deployment runs through the single Go migration job. Prisma remains a client for the unchanged quoted tables until the application cutover. Do not use `prisma db push`, reset, dev or resolve against adopted databases. Keep runtime credentials unable to execute DDL. Advisory locks coordinate cooperating tools, not arbitrary administrator SQL. Separate application traffic cutover and callback/payment single-writer gates remain in [backend migration](backend-migration.md).
+After adoption, all schema deployment runs through the single Go migration job. Do not use `prisma db push`, reset, dev or resolve against adopted databases. Keep runtime credentials unable to execute DDL. Advisory locks coordinate cooperating tools, not arbitrary administrator SQL. Separate deployment and rollback gates remain in [deployment](deployment.md).
 
 ## Backup, compatible rollback and forward repair
 

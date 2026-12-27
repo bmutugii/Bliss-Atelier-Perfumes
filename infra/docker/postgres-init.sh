@@ -42,10 +42,10 @@ BEGIN
   EXCEPTION WHEN duplicate_object THEN
     EXECUTE format('ALTER ROLE bliss_catalog WITH PASSWORD %L', current_setting('custom.catalog_password'));
   END;
+  EXECUTE format('ALTER DATABASE %I OWNER TO bliss_migrator', current_database());
+  EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database());
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO bliss_runtime, bliss_catalog', current_database());
 END $$;
-ALTER DATABASE bliss_dev OWNER TO bliss_migrator;
-REVOKE ALL ON DATABASE bliss_dev FROM PUBLIC;
-GRANT CONNECT ON DATABASE bliss_dev TO bliss_runtime, bliss_catalog;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 SQL
 unset BLISS_MIGRATOR_PASSWORD BLISS_RUNTIME_PASSWORD BLISS_CATALOG_PASSWORD

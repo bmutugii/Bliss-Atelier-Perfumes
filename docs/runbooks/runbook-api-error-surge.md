@@ -71,11 +71,10 @@ If `POST /api/orders` or `.../retry-payment` is failing due to Daraja/NCBA provi
 
 If errors began immediately following a container update:
 
-1. Revert to the last known good verified image digests (see `runbook-deployment-rollback.md`):
+1. Revert to the last known good verified image digest (see `runbook-deployment-rollback.md`):
    ```bash
-   export BLISS_BACKEND_IMAGE=ghcr.io/<owner>/bliss-backend@sha256:<vN>
-   export BLISS_FRONTEND_IMAGE=ghcr.io/<owner>/bliss-frontend@sha256:<vN>
-   docker compose -f compose.staging.yaml up -d --wait api frontend proxy
+   export BLISS_APP_IMAGE=ghcr.io/<owner>/bliss-app@sha256:<vN>
+   docker compose -f compose.staging.yaml up -d --wait app proxy
    ```
 
 ---

@@ -14,9 +14,9 @@ Bound list size and specify stable sorting/cursors. Use optimistic version check
 
 ## Events and jobs
 
-Envelope: `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `aggregateId`, `aggregateVersion`, `correlationId`, `payload`. Times are UTC; amount/currency are explicit integers and strings. No contact/address data in analytics events by default. Order-ID partitioning preserves per-key Kafka ordering only within the broker guarantees; consumer logic handles stale versions and duplicates.
+Envelope: `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `aggregateId`, `aggregateVersion`, `correlationId`, `payload`. Times are UTC; amount/currency are explicit integers and strings. No contact/address data in analytics events by default. Events are persisted in the PostgreSQL transactional outbox and dispatched in-process; consumer logic handles stale versions and duplicates idempotently.
 
-RabbitMQ job contracts include stable job/event ID, bounded attempt count, retry eligibility and dead-letter disposition. Kafka events describe committed facts; commands/jobs request work. Publish through transactional outbox with separate destination delivery state. Consumers acknowledge/commit offsets only after durable business effect and deduplication. Replays don't trigger customer charges or duplicate notifications.
+Notification and analytics event contracts include a stable event ID, retry eligibility with bounded backoff, and durable dead-letter quarantine in PostgreSQL (`public.inbox_message`). Events describe committed facts and are published through the transactional outbox (`public.outbox_event`) with per-destination delivery state, dispatched in-process (Kafka and RabbitMQ were removed in Slice B of [simplification-plan.md](simplification-plan.md)). Consumers mark events processed/published only after durable business effect and deduplication. Replays don't trigger customer charges or duplicate notifications.
 
 Prefer additive optional schema evolution with documented defaults. Breaking changes get a new version and transition window; keep schema fixtures/consumer contract tests. Backfills/replays checkpoint progress and reconcile report totals. Define retention and poison-message behavior before deployment.
 

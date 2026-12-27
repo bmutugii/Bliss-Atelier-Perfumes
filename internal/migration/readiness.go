@@ -80,7 +80,77 @@ func BaselineChecksum() string { return checksum(steps()[0].sql) }
 func LedgerPredicate() string {
 	parts := []string{}
 	for _, s := range steps() {
-		parts = append(parts, fmt.Sprintf("(version=%d AND checksum='%s' AND origin='empty')", s.version, checksum(s.sql)))
+		parts = append(parts, fmt.Sprintf("(version=%d AND checksum='%s' AND origin IN ('empty','prisma'))", s.version, checksum(s.sql)))
 	}
 	return fmt.Sprintf("count(*)=%d AND coalesce(bool_and(%s),false)", len(parts), strings.Join(parts, " OR "))
+}
+
+func ensureRuntimeGrants(ctx context.Context, tx pgx.Tx) error {
+	predicate := LedgerPredicate()
+	sql := `CREATE SCHEMA IF NOT EXISTS bliss_ops;
+ REVOKE ALL ON SCHEMA bliss_ops FROM PUBLIC;
+ CREATE OR REPLACE FUNCTION bliss_ops.schema_ready() RETURNS boolean
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+ SELECT ` + predicate + `
+ FROM public.bliss_schema_migrations $$;
+ REVOKE ALL ON FUNCTION bliss_ops.schema_ready() FROM PUBLIC;
+ DO $$
+ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bliss_runtime') THEN
+   GRANT USAGE ON SCHEMA public TO bliss_runtime;
+   GRANT SELECT, INSERT, UPDATE, DELETE ON
+    public."Order",
+    public."MpesaTransaction",
+    public.order_item,
+    public.stock_reservation,
+    public.stock_reservation_item,
+    public.order_fulfillment,
+    public.delivery_quote,
+    public.guest_order_access,
+    public.idempotency_key,
+    public.payment_attempt,
+    public.outbox_event,
+    public.inbox_message,
+    public.payment_exception,
+    public.payment_audit_ledger,
+    public.login_transaction,
+    public.user_session,
+    public.order_assignment,
+    public.analytics_consumer_dedup,
+    public.analytics_consumer_checkpoint,
+    public.analytics_order_fact,
+    public.analytics_exchange_fact,
+    public.analytics_payment_correction_fact
+   TO bliss_runtime;
+   GRANT SELECT, INSERT, UPDATE ON
+    public.app_user,
+    public.exchange_request,
+    public.exchange_item
+   TO bliss_runtime;
+   GRANT SELECT, INSERT ON public.admin_audit_log TO bliss_runtime;
+   GRANT SELECT, INSERT, DELETE ON public.analytics_funnel_event TO bliss_runtime;
+   GRANT SELECT, UPDATE(stock) ON public.catalog_product TO bliss_runtime;
+   GRANT SELECT, UPDATE(reconciled_until) ON public.stock_control TO bliss_runtime;
+   GRANT SELECT ON public.catalog_settings TO bliss_runtime;
+   GRANT INSERT ON public.stock_batch, public.stock_entry TO bliss_runtime;
+   GRANT USAGE ON SCHEMA bliss_ops TO bliss_runtime;
+   GRANT EXECUTE ON FUNCTION bliss_ops.schema_ready() TO bliss_runtime;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bliss_catalog') THEN
+   GRANT USAGE ON SCHEMA public TO bliss_catalog;
+   GRANT SELECT ON public.catalog_product, public.catalog_settings, public.stock_control TO bliss_catalog;
+   GRANT USAGE ON SCHEMA bliss_ops TO bliss_catalog;
+   GRANT EXECUTE ON FUNCTION bliss_ops.schema_ready() TO bliss_catalog;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bliss_stock_operator') THEN
+   GRANT USAGE ON SCHEMA public TO bliss_stock_operator;
+   GRANT SELECT ON public.catalog_product, public.stock_control, public.stock_batch, public.stock_entry, public.stock_approval, public.stock_reservation, public.stock_reservation_item TO bliss_stock_operator;
+   GRANT SELECT(id, email, role, is_active, can_manage_inventory) ON public.app_user TO bliss_stock_operator;
+   GRANT UPDATE(stock, opened) ON public.catalog_product TO bliss_stock_operator;
+   GRANT UPDATE ON public.stock_control TO bliss_stock_operator;
+   GRANT INSERT ON public.stock_batch, public.stock_entry, public.stock_approval TO bliss_stock_operator;
+  END IF;
+ END $$;`
+	_, err := tx.Exec(ctx, sql)
+	return err
 }

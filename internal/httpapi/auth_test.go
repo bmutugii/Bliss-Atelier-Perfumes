@@ -70,6 +70,17 @@ func (m *testAuthStore) GetUserByID(ctx context.Context, id string) (*auth.User,
 	return m.users[id], nil
 }
 
+func (m *testAuthStore) UpdateUserName(ctx context.Context, id string, name string) (*auth.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[id]
+	if !ok {
+		return nil, nil
+	}
+	u.Name = name
+	return u, nil
+}
+
 func (m *testAuthStore) GetUserByEmail(ctx context.Context, email string) (*auth.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -378,7 +389,7 @@ func (m *testAuthStore) QueryAuditLogs(ctx context.Context, limit int, offset in
 func setupTestServer(t *testing.T) (*API, *auth.Service, *auth.MockOIDCVerifier, *testAuthStore) {
 	store := newTestAuthStore()
 	verifier := auth.NewMockOIDCVerifier()
-	authService := auth.NewService(store, verifier, nil)
+	authService := auth.NewService(store, verifier)
 
 	secConfig := SecurityConfig{
 		ManagerSecret: "legacy-manager-secret",
@@ -910,7 +921,7 @@ func TestUserPermissionsAndInventoryEndpoints(t *testing.T) {
 	ctx := context.Background()
 	store := newTestAuthStore()
 	verifier := auth.NewMockOIDCVerifier()
-	authService := auth.NewService(store, verifier, nil)
+	authService := auth.NewService(store, verifier)
 	cache := &mockCatalogCache{}
 	ops := &mockOperations{}
 

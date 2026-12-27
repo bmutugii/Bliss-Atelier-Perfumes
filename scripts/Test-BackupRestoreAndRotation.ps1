@@ -37,7 +37,7 @@ function Status([string]$url) {
 }
 
 $envBackup = @{}
-foreach ($k in @('COMPOSE_PROJECT_NAME','BLISS_SECRET_DIR','BLISS_HTTP_PORT','BLISS_HTTPS_PORT','BLISS_BACKEND_IMAGE','BLISS_FRONTEND_IMAGE','BLISS_POSTGRES_IMAGE','BLISS_LOCAL_DEV','BLISS_SITE_ADDRESS','POSTGRES_DB')) {
+foreach ($k in @('COMPOSE_PROJECT_NAME','BLISS_SECRET_DIR','BLISS_HTTP_PORT','BLISS_HTTPS_PORT','BLISS_APP_IMAGE','BLISS_POSTGRES_IMAGE','BLISS_LOCAL_DEV','BLISS_SITE_ADDRESS','POSTGRES_DB')) {
     $envBackup[$k] = [Environment]::GetEnvironmentVariable($k, 'Process')
 }
 
@@ -49,19 +49,15 @@ try {
     $cleanupImages = $false
     if ($BackendTag -and $PostgresTag) {
         Write-Host "=== 1. Reusing provided R27 verification images ($BackendTag / $PostgresTag) ==="
-        $backendImg = "bliss-backend:$BackendTag"
-        $frontendImg = "bliss-frontend:$BackendTag"
+        $appImg = "bliss-app:$BackendTag"
         $postgresImg = "bliss-postgres:$PostgresTag"
     } else {
         Write-Host '=== 1. Building R27 verification images ==='
         $cleanupImages = $true
-        $backendImg = "bliss-backend:$tag"
-        $frontendImg = "bliss-frontend:$tag"
+        $appImg = "bliss-app:$tag"
         $postgresImg = "bliss-postgres:$tag"
-        docker build -t $backendImg -f Dockerfile .
-        if ($LASTEXITCODE -ne 0) { throw 'Backend image build failed' }
-        docker tag $backendImg $frontendImg
-        if ($LASTEXITCODE -ne 0) { throw 'Frontend image tag failed' }
+        docker build -t $appImg -f Dockerfile .
+        if ($LASTEXITCODE -ne 0) { throw 'App image build failed' }
         docker build -t $postgresImg -f infra/docker/postgres.Dockerfile infra/docker
         if ($LASTEXITCODE -ne 0) { throw 'Postgres image build failed' }
     }
@@ -76,8 +72,7 @@ try {
     $dstPort = FreePort
     $dstHttps = FreePort
 
-    $env:BLISS_BACKEND_IMAGE = $backendImg
-    $env:BLISS_FRONTEND_IMAGE = $frontendImg
+    $env:BLISS_APP_IMAGE = $appImg
     $env:BLISS_POSTGRES_IMAGE = $postgresImg
     $env:BLISS_LOCAL_DEV = '1'
     $env:BLISS_SITE_ADDRESS = ':80'
@@ -283,9 +278,8 @@ ALTER ROLE bliss_catalog WITH PASSWORD '$newCatalogPw';
     $ErrorActionPreference = 'Stop'
     if ($oldPwExit -eq 0) { throw 'Old runtime password was still accepted after rotation' }
 
-    # Recreate api, frontend, and proxy (to refresh upstream container IP) with rotated secrets and verify readiness
-    docker compose -f compose.staging.yaml -p $dstProject up -d --force-recreate --wait --wait-timeout 240 api frontend proxy
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to recreate api/frontend/proxy with rotated secrets' }
+    docker compose -f compose.staging.yaml -p $dstProject up -d --force-recreate --wait --wait-timeout 240 app proxy
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to recreate app/proxy with rotated secrets' }
     if ((Status "$dstOrigin/api/health/ready") -ne 200) { throw 'API readiness failed after secret rotation' }
     if ((Status "$dstOrigin/api/catalog") -ne 200) { throw 'Catalog endpoint failed after secret rotation' }
 
@@ -372,7 +366,7 @@ ALTER ROLE bliss_catalog WITH PASSWORD '$newCatalogPw';
     $ErrorActionPreference = 'Continue'
     docker compose -f compose.staging.yaml -p $srcProject down -v --remove-orphans | Out-Null
     docker compose -f compose.staging.yaml -p $dstProject down -v --remove-orphans | Out-Null
-    if ($cleanupImages) { docker image rm "bliss-backend:$tag" "bliss-frontend:$tag" "bliss-postgres:$tag" | Out-Null }
+    if ($cleanupImages) { docker image rm "bliss-app:$tag" "bliss-postgres:$tag" | Out-Null }
     Remove-Item -LiteralPath $srcSecrets, $dstSecrets, $backupRoot, $restoredArtifactsDir, $keyFile -Recurse -Force -ErrorAction SilentlyContinue
     foreach ($k in $envBackup.Keys) { [Environment]::SetEnvironmentVariable($k, $envBackup[$k], 'Process') }
     Pop-Location

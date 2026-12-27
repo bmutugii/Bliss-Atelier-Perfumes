@@ -47,7 +47,7 @@ try {
     go run ./cmd/devstack secrets $secretDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Local credential generation failed' }
     Compose config --quiet
-    Compose build db api frontend
+    Compose build db app
     Compose up -d --wait --wait-timeout 120
     $privateNetwork = (docker network inspect ($project + '_private') | ConvertFrom-Json)[0]
     if (-not $privateNetwork.Internal) {throw 'Private service network allows external egress'}
@@ -58,22 +58,21 @@ try {
     foreach ($path in @('/checkout.js','/shared.js','/style.css','/tailwind.css','/api/health/live','/api/health/ready')) {
         if ((Status ($origin + $path)) -ne 200) {throw 'Static asset or same-origin health failed'}
     }
-    foreach ($service in @('frontend','api','migrate','db','fake-provider','redis')) {
+    foreach ($service in @('app','migrate','db','fake-provider')) {
         $detail = (docker inspect (Container $service) | ConvertFrom-Json)[0]
         if ($detail.Config.User -eq '' -or $detail.Config.User -match '^0(:|$)') {throw 'Root container detected'}
-        if ($service -ne 'frontend' -and $null -ne $detail.HostConfig.PortBindings -and @($detail.HostConfig.PortBindings.PSObject.Properties).Count -gt 0) {throw 'Internal service published a host port'}
+        if ($service -ne 'app' -and $null -ne $detail.HostConfig.PortBindings -and @($detail.HostConfig.PortBindings.PSObject.Properties).Count -gt 0) {throw 'Internal service published a host port'}
         if ($service -ne 'db' -and -not $detail.HostConfig.ReadonlyRootfs) {throw 'Application root filesystem is writable'}
-        if ($service -eq 'frontend') {
+        if ($service -eq 'app') {
             foreach ($binding in $detail.HostConfig.PortBindings.'8080/tcp') {
-                if ($binding.HostIp -ne '127.0.0.1') {throw 'Frontend is exposed beyond loopback'}
+                if ($binding.HostIp -ne '127.0.0.1') {throw 'App is exposed beyond loopback'}
             }
         }
     }
     $certificatePath = Join-Path $secretDirectory 'ca.crt'
-    docker cp "$(Container api):/etc/ssl/certs/ca-certificates.crt" $certificatePath
+    docker cp "$(Container app):/etc/ssl/certs/ca-certificates.crt" $certificatePath
     if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $certificatePath).Length -lt 1000) {throw 'Runtime CA store missing'}
-    # Inspect final image layers, not mounted running files, for generated secrets.
-    foreach ($image in @("bliss-backend:$suffix", "bliss-frontend:$suffix", "bliss-postgres:$suffix")) {
+    foreach ($image in @("bliss-app:$suffix", "bliss-postgres:$suffix")) {
         $archive = Join-Path $secretDirectory 'image.tar'
         if ($evidence) {
             $archive = Join-Path $evidence (($image.Split(':')[0]) + '.tar')
@@ -96,7 +95,7 @@ try {
             throw 'Real browser smoke failed'
         }
     }
-    Compose run --rm --no-deps --entrypoint /app/devstack api provider-check
+    Compose run --rm --no-deps --entrypoint /app/devstack app provider-check
     # Verify bliss_catalog cannot alter or read order/payment records, but can read the catalog
     if ((Sql "SELECT has_table_privilege('bliss_catalog', 'public.""Order""', 'INSERT')") -eq 't') {
         throw 'bliss_catalog was improperly granted INSERT on Order'
@@ -132,8 +131,8 @@ VALUES ('r07-persistence',now(),'Synthetic Customer','254700000000','Synthetic p
     Compose down
     & docker compose up -d --wait --wait-timeout 60
     if ($LASTEXITCODE -eq 0) {throw 'Mismatched migration incorrectly allowed startup'}
-    $apiID = Container api
-    if ($apiID -and (docker inspect --format '{{.State.Running}}' $apiID) -eq 'true') {throw 'API started after failed migration'}
+    $appID = Container app
+    if ($appID -and (docker inspect --format '{{.State.Running}}' $appID) -eq 'true') {throw 'App started after failed migration'}
     $expectedHash = '0bf265f9da0f9aaf07cb4a91e54efc03bad02aa33935806b1ba8d03d96226e49'
     Sql ("UPDATE public.bliss_schema_migrations SET checksum='" + $expectedHash + "' WHERE version=1") | Out-Null
     Compose up -d --wait --wait-timeout 120
@@ -145,7 +144,7 @@ VALUES ('r07-persistence',now(),'Synthetic Customer','254700000000','Synthetic p
     }
 
     if ($evidence) {
-        $imageRecords = foreach ($kind in @('backend','frontend','postgres')) {
+        $imageRecords = foreach ($kind in @('app','postgres')) {
             $image = "bliss-${kind}:$suffix"
             $detail = (docker image inspect $image | ConvertFrom-Json)[0]
             $archive = Join-Path $evidence ("bliss-$kind.tar")
@@ -155,17 +154,16 @@ VALUES ('r07-persistence',now(),'Synthetic Customer','254700000000','Synthetic p
         [System.IO.File]::WriteAllText((Join-Path $evidence 'build-manifest.json'),($manifest | ConvertTo-Json -Depth 6),[System.Text.UTF8Encoding]::new($false))
         [System.IO.File]::WriteAllText((Join-Path $evidence 'acceptance.json'),' {"checkout":true,"persistence":true,"migrationFailure":true,"privateServices":true,"credentialLayers":true,"providerFixture":true} ',[System.Text.UTF8Encoding]::new($false))
     }
-    docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' (Container frontend) (Container api) (Container db) (Container fake-provider)
-    Write-Host 'R07 Docker core checks passed: checkout, proxy, non-root/private services, CA store, clean layers, persistence and migration failure gating.'
+    docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' (Container app) (Container db) (Container fake-provider)
+    Write-Host 'R07 Docker core checks passed: checkout, unified app, non-root/private services, CA store, clean layers, persistence and migration failure gating.'
 } catch {
-    docker compose logs --tail=50 db migrate api frontend
+    docker compose logs --tail=50 db migrate app
     throw
 } finally {
-    # Destructive cleanup is confined to this generated disposable project.
     if ($env:COMPOSE_PROJECT_NAME -eq $project -and $project.StartsWith('bliss-r07-check-')) {
         docker compose down --volumes --remove-orphans
         if ($isDisposableTag) {
-            foreach ($image in @("bliss-backend:$suffix", "bliss-frontend:$suffix", "bliss-postgres:$suffix")) {
+            foreach ($image in @("bliss-app:$suffix", "bliss-postgres:$suffix")) {
                 docker image rm -f $image *> $null
             }
         }
