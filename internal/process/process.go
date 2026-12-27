@@ -219,9 +219,13 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		PublicSiteURL:   cfg.PublicSiteURL,
 		IndexingEnabled: cfg.SEOIndexingEnabled,
 	}
+	webCatalog := catalogStore
+	if catalogStore != nil && apiCatalogCache != nil {
+		webCatalog = catalog.NewCachedReader(catalogStore, apiCatalogCache, cfg.IOTimeout)
+	}
 	server := &http.Server{
 		Addr:              cfg.Address,
-		Handler:           buildUnifiedHandler(apiServer.Handler(), catalogStore, seoOpts),
+		Handler:           buildUnifiedHandler(apiServer.Handler(), webCatalog, seoOpts),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      cfg.IOTimeout + 5*time.Second,

@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"sync"
 	"time"
@@ -198,5 +199,92 @@ func (c *MemoryCache) listenOnce(ctx context.Context, onListening func()) error 
 			return err
 		}
 		c.invalidateLocal()
+	}
+}
+
+type ProductReader interface {
+	Products(context.Context) ([]Product, error)
+}
+
+type ProductCache interface {
+	Get(context.Context) ([]Product, error)
+	Version(context.Context) string
+	SetVersioned(context.Context, []Product, string, ...time.Duration) error
+}
+
+type inflightFetch struct {
+	done     chan struct{}
+	products []Product
+	err      error
+}
+
+type CachedReader struct {
+	store    ProductReader
+	cache    ProductCache
+	timeout  time.Duration
+	mu       sync.Mutex
+	inflight *inflightFetch
+}
+
+func NewCachedReader(store ProductReader, cache ProductCache, timeout time.Duration) *CachedReader {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	return &CachedReader{
+		store:   store,
+		cache:   cache,
+		timeout: timeout,
+	}
+}
+
+func (r *CachedReader) Products(ctx context.Context) ([]Product, error) {
+	if r == nil || r.store == nil {
+		return nil, errors.New("catalog unavailable")
+	}
+	if r.cache == nil {
+		return r.store.Products(ctx)
+	}
+	if cached, err := r.cache.Get(ctx); err == nil && len(cached) > 0 {
+		return cached, nil
+	}
+
+	r.mu.Lock()
+	call := r.inflight
+	leader := false
+	if call == nil {
+		call = &inflightFetch{done: make(chan struct{})}
+		r.inflight = call
+		leader = true
+	}
+	r.mu.Unlock()
+
+	if leader {
+		go func() {
+			fetchCtx, cancel := context.WithTimeout(context.Background(), r.timeout)
+			defer cancel()
+			ver := r.cache.Version(fetchCtx)
+			products, err := r.store.Products(fetchCtx)
+			if err == nil && len(products) > 0 {
+				_ = r.cache.SetVersioned(fetchCtx, products, ver)
+			}
+			call.products = products
+			call.err = err
+			r.mu.Lock()
+			if r.inflight == call {
+				r.inflight = nil
+			}
+			r.mu.Unlock()
+			close(call.done)
+		}()
+	}
+
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return nil, call.err
+		}
+		return cloneProducts(call.products), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }

@@ -22,9 +22,11 @@ import (
 type mockCatalog struct {
 	products []catalog.Product
 	err      error
+	calls    int
 }
 
 func (m *mockCatalog) Products(context.Context) ([]catalog.Product, error) {
+	m.calls++
 	return m.products, m.err
 }
 
@@ -295,5 +297,33 @@ func TestSelectAPICatalogCache(t *testing.T) {
 	gotNoDB, listenNoDB := selectAPICatalogCache(false, 0, cache, logger)
 	if gotNoDB != cache || listenNoDB {
 		t.Fatalf("expected cache without listener when pool is absent, got cache=%v listen=%v", gotNoDB, listenNoDB)
+	}
+}
+
+func TestUnifiedHandler_SSRCatalogCachingAndSingleFetch(t *testing.T) {
+	store := &mockCatalog{
+		products: []catalog.Product{
+			{ID: "p1", Slug: "ssr-perfume", Name: "SSR Perfume", PriceKes: 2500, Available: true, Stock: 3, Images: []string{"img/test.jpeg"}},
+		},
+	}
+	cache := catalog.NewMemoryCache(5 * time.Minute)
+	cachedWeb := catalog.NewCachedReader(store, cache, 5*time.Second)
+	api := httpapi.New("127.0.0.1:0", 5*time.Second, func(context.Context) error { return nil }, store, cache)
+	h := buildUnifiedHandler(api.Handler(), cachedWeb, web.SEOOptions{})
+
+	for range 3 {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "SSR Perfume") {
+			t.Fatalf("expected 200 SSR response, got %d", rec.Code)
+		}
+	}
+	recAPI := httptest.NewRecorder()
+	h.ServeHTTP(recAPI, httptest.NewRequest(http.MethodGet, "/api/catalog", nil))
+	if recAPI.Code != http.StatusOK {
+		t.Fatalf("expected 200 /api/catalog response, got %d", recAPI.Code)
+	}
+	if store.calls != 1 {
+		t.Fatalf("expected shared cache to serve 3 SSR requests and /api/catalog with 1 store call, got %d", store.calls)
 	}
 }
