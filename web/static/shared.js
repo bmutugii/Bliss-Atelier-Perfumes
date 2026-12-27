@@ -451,6 +451,65 @@ function notifyRestockedProducts() {
   return restocked;
 }
 
+async function subscribeRestockAlert(productId, email = "") {
+  if (!productId) return null;
+  const shop = typeof window !== "undefined" ? window.BlissShopper : null;
+  const payload = { product_id: productId };
+  if (email && String(email).trim()) {
+    payload.email = String(email).trim();
+  }
+  if (shop && shop.user && typeof shop.request === "function") {
+    const res = await shop.request("/alerts/restock", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    document.dispatchEvent(new Event("alertsUpdated"));
+    return res;
+  }
+  if (!payload.email) {
+    return null;
+  }
+  const response = await fetch("/api/alerts/restock", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || "Could not register restock alert");
+  }
+  return data;
+}
+
+async function syncAccountAlertBadge() {
+  const badges = document.querySelectorAll("[data-alerts-count]");
+  if (!badges.length) return;
+  const shop = typeof window !== "undefined" ? window.BlissShopper : null;
+  if (!shop || !shop.user || typeof shop.request !== "function") {
+    badges.forEach((el) => {
+      el.textContent = "0";
+      el.hidden = true;
+    });
+    return;
+  }
+  try {
+    const data = await shop.request("/account/alerts");
+    const count = Number(data?.unread_count || 0);
+    badges.forEach((el) => {
+      el.textContent = String(count);
+      el.hidden = count <= 0;
+    });
+  } catch {}
+}
+
+if (typeof window !== "undefined") {
+  window.subscribeRestockAlert = subscribeRestockAlert;
+  window.addEventListener("bliss:identity", syncAccountAlertBadge);
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("alertsUpdated", syncAccountAlertBadge);
+}
+
 function addToCart(id) {
   const p = getProduct(id);
   if (!catalogFresh() || !p) return;
@@ -474,10 +533,19 @@ function addToCart(id) {
         Notification.requestPermission().catch(() => {});
       } catch {}
     }
-    showCartToast(
-      `${p.name} added to cart — you will be notified when restocked`,
-      true,
-    );
+    const shop = typeof window !== "undefined" ? window.BlissShopper : null;
+    if (shop && shop.user) {
+      subscribeRestockAlert(id).catch(() => {});
+      showCartToast(
+        `${p.name} added to cart — restock alert saved for your account`,
+        true,
+      );
+    } else {
+      showCartToast(
+        `${p.name} added to cart — add your email in Cart for restock alerts`,
+        true,
+      );
+    }
   }
 }
 
