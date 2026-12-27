@@ -8,16 +8,20 @@ import (
 	"time"
 
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
 
+type Publisher interface {
+	Publish(ctx context.Context, routingKey string, messageID string, body []byte) error
+}
+
 // PublisherConfig configures the outbox dispatcher.
 type PublisherConfig struct {
-	PollInterval time.Duration
-	BatchSize    int
-	Destination  string
-	MaxRetries   int
+	PollInterval     time.Duration
+	BatchSize        int
+	Destination      string
+	MaxRetries       int
+	UnlimitedRetries bool
 }
 
 // DefaultPublisherConfig returns standard defaults.
@@ -41,13 +45,12 @@ type EventStore interface {
 // BackgroundPublisher polls the outbox store for pending events and publishes them with publisher confirms.
 type BackgroundPublisher struct {
 	store    EventStore
-	producer messaging.Publisher
+	producer Publisher
 	cfg      PublisherConfig
 	logger   *slog.Logger
 }
 
-// NewBackgroundPublisher creates an outbox background publisher.
-func NewBackgroundPublisher(store EventStore, producer messaging.Publisher, cfg PublisherConfig, logger *slog.Logger) *BackgroundPublisher {
+func NewBackgroundPublisher(store EventStore, producer Publisher, cfg PublisherConfig, logger *slog.Logger) *BackgroundPublisher {
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 500 * time.Millisecond
 	}
@@ -57,7 +60,7 @@ func NewBackgroundPublisher(store EventStore, producer messaging.Publisher, cfg 
 	if cfg.Destination == "" {
 		cfg.Destination = DefaultDestination
 	}
-	if cfg.MaxRetries <= 0 {
+	if !cfg.UnlimitedRetries && cfg.MaxRetries <= 0 {
 		cfg.MaxRetries = DefaultMaxRetries
 	}
 	if logger == nil {
@@ -152,7 +155,11 @@ func (p *BackgroundPublisher) ProcessBatch(ctx context.Context) error {
 
 		if err := p.producer.Publish(ctx, routingKey, rec.ID, body); err != nil {
 			p.logger.WarnContext(msgCtx, "outbox_publish_unconfirmed", "event_id", rec.ID, "routing_key", routingKey, "error", err.Error())
-			_ = p.store.MarkFailed(ctx, rec.ID, err.Error(), p.cfg.MaxRetries)
+			maxRetries := p.cfg.MaxRetries
+			if p.cfg.UnlimitedRetries {
+				maxRetries = 0
+			}
+			_ = p.store.MarkFailed(ctx, rec.ID, err.Error(), maxRetries)
 			continue
 		}
 

@@ -78,12 +78,16 @@ function renderCart() {
     .map(([id, qty]) => {
       const p = getProduct(id);
       if (!p) return "";
+      const restockNotice = !p.available
+        ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — you will be notified when restocked</div>`
+        : "";
       return `
       <div class="atelier-card rounded-[14px] p-4 flex items-center justify-between gap-3 border border-[#4b4032] bg-[#241f19]">
         <div class="min-w-0">
           <div class="font-medium text-[#faf7f2] truncate">${escapeHTML(p.name)}</div>
           <div class="text-sm text-[#e6cfa9]">${escapeHTML(p.size)} • KES ${formatKes(p.priceKes)}</div>
           <div class="text-xs text-[#c8bba7]">${escapeHTML(p.gender ?? "Unisex")} • ${escapeHTML(p.category)} • ${escapeHTML(p.notes)}</div>
+          ${restockNotice}
         </div>
 
         <div class="flex items-center gap-2 shrink-0">

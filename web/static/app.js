@@ -3,6 +3,19 @@
 // --------------------
 const productGrid = document.getElementById("productGrid");
 const resultsCount = document.getElementById("resultsCount");
+const collectionPagination = document.getElementById("collectionPagination");
+const mobilePaginationQuery =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(max-width: 767px)")
+    : null;
+let currentPage = 1;
+
+function getPageSize() {
+  if (mobilePaginationQuery) {
+    return mobilePaginationQuery.matches ? 7 : 15;
+  }
+  return typeof window !== "undefined" && window.innerWidth && window.innerWidth <= 767 ? 7 : 15;
+}
 
 const searchInput = document.getElementById("searchInput");
 const categorySelect = document.getElementById("categorySelect");
@@ -96,7 +109,13 @@ function renderProducts() {
 
   resultsCount.textContent = String(filtered.length);
 
-  productGrid.innerHTML = filtered
+  const pageSize = getPageSize();
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  currentPage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = (currentPage - 1) * pageSize;
+  const pageItems = filtered.slice(startIndex, startIndex + pageSize);
+
+  productGrid.innerHTML = pageItems
     .map((p) => {
       const thumb = (p.images || [])[0] || "";
       const wa = buildWhatsAppMessage([
@@ -109,12 +128,12 @@ function renderProducts() {
       const eSize = escapeHTML(p.size);
       const eNotes = escapeHTML(p.notes);
       const eThumb = escapeHTML(thumb);
-      const canBuy = catalogFresh() && p.available;
+      const canBuy = catalogFresh();
       const btnText = !catalogFresh()
         ? "Prices unavailable"
         : p.available
           ? "Add to cart"
-          : "Currently unavailable";
+          : "Add to cart · Notify";
       return `
     <div class="collection-card flex flex-col">
       <button type="button" class="product-card-img" data-open-product="${p.id}" aria-label="View details for ${eName}">
@@ -128,8 +147,8 @@ function renderProducts() {
       <div class="collection-card-content flex flex-col flex-1">
         <div class="flex items-start justify-between gap-3">
           <div>
-              <div class="collection-card-category">${eGender} &bull; <a href="/categories/${encodeURIComponent(p.categorySlug)}">${eCategory}</a></div>
-              <h3 class="collection-card-name"><a href="/products/${encodeURIComponent(p.slug)}">${eName}</a></h3>
+            <div class="collection-card-category">${eGender} &bull; <a href="/categories/${encodeURIComponent(p.categorySlug)}">${eCategory}</a></div>
+            <h3 class="collection-card-name"><a href="/products/${encodeURIComponent(p.slug)}">${eName}</a></h3>
             <p class="collection-card-notes">${eSize} &bull; ${eNotes}</p>
             <p class="stock-badge" data-low="${p.stock > 0 && p.stock <= 5}">${!p.available ? (p.stock === 0 ? "Sold Out" : "Currently unavailable") : p.stock <= 5 ? "Only " + p.stock + " left in stock" : "In Stock"}</p>
           </div>
@@ -145,6 +164,15 @@ function renderProducts() {
              href="${wa}" target="_blank" rel="noreferrer">
             WhatsApp
           </a>
+          <button type="button"
+                  class="wishlist-toggle-btn"
+                  data-wishlist-toggle="${p.id}"
+                  aria-pressed="false"
+                  aria-label="Save ${p.name} to wishlist">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+            </svg>
+          </button>
         </div>
       </div>
     </div>`;
@@ -152,6 +180,44 @@ function renderProducts() {
     .join("");
 
   bindCardEvents();
+  if (typeof syncWishlistButtons === "function") {
+    syncWishlistButtons();
+  }
+  renderPagination(totalPages);
+}
+
+function renderPagination(totalPages) {
+  if (!collectionPagination) return;
+  if (totalPages <= 1) {
+    collectionPagination.hidden = true;
+    collectionPagination.innerHTML = "";
+    return;
+  }
+  collectionPagination.hidden = false;
+  const pageButtons = [];
+  for (let i = 1; i <= totalPages; i += 1) {
+    const activeAttr = i === currentPage ? ' aria-current="page"' : "";
+    pageButtons.push(
+      `<button type="button" class="collection-pagination-btn" data-page="${i}" aria-label="Page ${i}"${activeAttr}>${i}</button>`,
+    );
+  }
+  collectionPagination.innerHTML = `
+    <button type="button" class="collection-pagination-btn" data-page="${currentPage - 1}" ${currentPage <= 1 ? "disabled" : ""} aria-label="Previous page">Previous</button>
+    <div class="collection-pagination-pages">${pageButtons.join("")}</div>
+    <button type="button" class="collection-pagination-btn" data-page="${currentPage + 1}" ${currentPage >= totalPages ? "disabled" : ""} aria-label="Next page">Next</button>
+    <span class="collection-pagination-status">Page ${currentPage} of ${totalPages}</span>
+  `;
+  collectionPagination.querySelectorAll("[data-page]").forEach((btn) => {
+    btn.onclick = () => {
+      const targetPage = Number(btn.dataset.page);
+      if (!Number.isFinite(targetPage) || targetPage < 1 || targetPage > totalPages || targetPage === currentPage) {
+        return;
+      }
+      currentPage = targetPage;
+      renderProducts();
+      document.getElementById("collection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  });
 }
 
 function bindCardEvents() {
@@ -312,16 +378,24 @@ function openProductModal(id, opener = null) {
   _modalImages = p.images || [];
   _modalImageIdx = 0;
 
-  const canBuy = catalogFresh() && p.available;
+  const canBuy = catalogFresh();
   document.getElementById("modalBadge").textContent =
     `${p.gender ?? "Unisex"} \u2022 ${p.category}`;
   document.getElementById("modalName").textContent = p.name;
   document.getElementById("modalAddToCart").disabled = !canBuy;
+  const modalWishlistBtn = document.getElementById("modalWishlistBtn");
+  if (modalWishlistBtn) {
+    modalWishlistBtn.dataset.wishlistToggle = p.id;
+    modalWishlistBtn.setAttribute("aria-label", `Save ${p.name} to wishlist`);
+    if (typeof syncWishlistButtons === "function") {
+      syncWishlistButtons();
+    }
+  }
   document.getElementById("modalAddToCart").textContent = !catalogFresh()
     ? "Prices unavailable"
     : p.available
       ? "Add to Cart"
-      : "Currently unavailable";
+      : "Add to Cart · Notify when restocked";
   document.getElementById("modalPrice").textContent =
     `KES ${formatKes(p.priceKes)}`;
   document.getElementById("modalMeta").textContent =
@@ -449,19 +523,26 @@ window.addEventListener("scroll", updateBackToTopVisibility, { passive: true });
 // --------------------
 // FILTER EVENTS
 // --------------------
-searchInput?.addEventListener("input", renderProducts);
-categorySelect?.addEventListener("change", renderProducts);
+searchInput?.addEventListener("input", () => {
+  currentPage = 1;
+  renderProducts();
+});
+categorySelect?.addEventListener("change", () => {
+  currentPage = 1;
+  renderProducts();
+});
 genderSelect?.addEventListener("change", (e) => {
+  currentPage = 1;
   updateCategorySelectOptions(e.target.value);
   renderProducts();
 });
+mobilePaginationQuery?.addEventListener("change", () => {
+  if (productGrid) renderProducts();
+});
 
-// --------------------
-// INIT
-// --------------------
 renderFilterOptions();
 bindCardEvents();
-if (productGrid && productGrid.children.length === 0) {
+if (productGrid) {
   renderProducts();
 }
 updateCartBadges();

@@ -6,9 +6,9 @@ Status: target design. Modular Go monolith is the initial application architectu
 
 ## Initial deployment units
 
-One Go module and one release train. API, worker and migration commands share business packages and versioned artifacts. Separately running workers improve scheduling/isolation without making them independently owned microservices. PostgreSQL is authoritative; Redis handles cache/limits; RabbitMQ handles durable jobs; Kafka handles replayable analytics. Their roles do not overlap by accident.
+One Go module, one release train, and one unified runtime binary (`cmd/app` serving Templ SSR pages, `/api/` HTTP routes, and bounded in-process background loops — consolidated in Slice D of [simplification-plan.md](simplification-plan.md)). PostgreSQL is authoritative for orders, inventory, sessions, analytics read models, and transactional outbox/inbox tables; in-process stdlib caches (`catalog.MemoryCache` with PostgreSQL `LISTEN`/`NOTIFY` invalidation) and per-IP/route rate limiters handle catalog caching and abuse protection (Redis, RabbitMQ, and Kafka were removed in Slices B–C).
 
-Prefer same-origin frontend/API HTTP routing; public TLS endpoint exposes storefront/API/provider callback. Database, Redis, brokers and metrics stay private. Admin authentication and metrics access remain protected. Kubernetes local namespaces separate environments but are not sufficient tenant/security isolation by themselves.
+Prefer same-origin frontend/API HTTP routing; public TLS endpoint exposes storefront/API/provider callback. Database stays private; Prometheus/Grafana scraping and the unauthenticated `/metrics` endpoint were retired under [simplification-plan.md](simplification-plan.md). Admin authentication remains protected. Historical local Kubernetes manifests were retired in Slice A of [simplification-plan.md](simplification-plan.md).
 
 ## Module ownership
 
@@ -25,9 +25,9 @@ Modules depend on explicit Go service contracts. Avoid cyclic imports and cross-
 
 ## Resource and failure model
 
-Bound DB pools across all replicas/workers to fit database max connections. Backpressure jobs and provider calls; Redis/Kafka outage must not erase persisted payments. Outbox carries durable work, with independent destination acknowledgment and retry state. Rate-limit/session failure policy is security-aware; public cache reads may fall back with protection against DB overload.
+Bound DB pools across all replicas/workers to fit database max connections. Backpressure jobs and provider calls; worker restarts or transient database blips must not erase persisted payments. Outbox carries durable work, with independent destination acknowledgment and bounded-backoff retry state. Rate-limit/session failure policy is security-aware; public cache reads fall back directly to PostgreSQL.
 
-Local Kubernetes includes Deployment/Service, ingress, probes, resources, NetworkPolicy if supported by selected CNI, controlled secret injection, rollout and termination tests. Autoscaling requires metrics and enough node capacity. A local single-node cluster cannot establish production HA. Managed stateful services remain a future option constrained by budget; do not promise zero-cost durable public infrastructure.
+Local Kubernetes manifests were retired in Slice A in favor of a lean Docker Compose deployment on a single host. Managed stateful services remain a future option constrained by budget; do not promise zero-cost durable public infrastructure.
 
 ## Extraction criteria
 
@@ -43,4 +43,4 @@ Analytics or notifications are lower-coupling candidates. Keep order/inventory/p
 4. Cut over one responsibility at a time with a single writer; route consumers through explicit contract.
 5. Prove failure/retry/compensation and rollback. Remove legacy coupling only after stability window.
 
-Distributed changes across services use explicit saga/compensation where appropriate, with no claim that a broker gives database-wide exactly-once semantics. Kafka does not replace the financial ledger.
+Distributed changes across services use explicit saga/compensation where appropriate. Analytics read models and outbox replays do not replace the financial ledger.

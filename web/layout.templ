@@ -113,6 +113,7 @@ templ Header() {
                                 <a href="/#collection">Shop</a>
                                 <a href="/#about">About Us</a>
                                 <a href="/#contact">Contact Us</a>
+                                <a href="/dashboard" data-staff-only hidden>Dashboard</a>
 			</nav>
                         <a href="/#searchInput" class="site-search" aria-label="Search fragrances">
                                 <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg>
@@ -133,9 +134,15 @@ templ Header() {
 						<span id="shopperAuthMessage" role="status"></span>
 					</div>
                                         <button id="pwaInstallButton" type="button" hidden>Install App</button>
-					<a class="account-dashboard" href="/dashboard">Atelier dashboard</a>
+					<a class="account-hub-link" href="/account">My Account</a>
+					<a class="account-track-link" href="/track-order">Track Order</a>
+					<a class="account-dashboard" href="/dashboard" data-staff-only hidden>Atelier dashboard</a>
 				</div>
 			</details>
+			<a href="/wishlist" class="site-wishlist" aria-label="Wishlist">
+				<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 20.5s-7-4.5-9.2-8.7C1.2 8.7 2.9 5 6.6 5c2.2 0 3.9 1.2 5.4 3 1.5-1.8 3.2-3 5.4-3 3.7 0 5.4 3.7 3.8 6.8-2.2 4.2-9.2 8.7-9.2 8.7Z"></path></svg>
+				<span data-wishlist-count class="site-cart-count">0</span>
+			</a>
 			<button type="button" data-open-cart class="site-cart" aria-label="Open cart">
 				<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 1.9-1.5L20 9H6"></path><circle cx="9.5" cy="20" r="1"></circle><circle cx="17.5" cy="20" r="1"></circle></svg>
 				<span data-cart-count class="site-cart-count">0</span>
@@ -189,6 +196,8 @@ templ Footer() {
                         <a href="/#collection" class="footer-link">Shop</a>
                         <a href="/#about" class="footer-link">About Us</a>
                         <a href="/#contact" class="footer-link">Contact Us</a>
+                        <a href="/track-order" class="footer-link">Track Order</a>
+                        <a href="/dashboard" class="footer-link" data-staff-only hidden>Operations Dashboard</a>
                         <a href="/cart" class="footer-link">Shopping Cart</a>
                     </div>
                 </div>
@@ -332,5 +341,34 @@ templ Footer() {
                 </div>
             </div>
         </div>
+        <aside
+            id="googleSignInPrompt"
+            class="signin-prompt-card"
+            role="region"
+            aria-labelledby="googleSignInPromptTitle"
+            hidden
+        >
+            <button
+                id="googleSignInPromptClose"
+                type="button"
+                class="signin-prompt-close"
+                aria-label="Dismiss sign in prompt"
+            >
+                ×
+            </button>
+            <p class="order-flow-eyebrow">Bliss Atelier · Mombasa</p>
+            <h2 id="googleSignInPromptTitle" class="signin-prompt-title">Sign in with Google</h2>
+            <p class="signin-prompt-copy">
+                Track orders across devices and keep your delivery addresses and scent preferences saved.
+            </p>
+            <div class="signin-prompt-actions">
+                <a id="googleSignInPromptLink" href="/api/auth/google?return_url=/" class="order-primary-btn">
+                    Continue with Google
+                </a>
+                <button id="googleSignInPromptLater" type="button" class="order-secondary-btn">
+                    Maybe later
+                </button>
+            </div>
+        </aside>
     </footer>
 }

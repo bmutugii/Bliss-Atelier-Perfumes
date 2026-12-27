@@ -1,4 +1,3 @@
-// Package process wires command lifecycles and emits only safe operational events.
 package process
 
 import (
@@ -11,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,17 +25,16 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/delivery"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/exchanges"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/httpapi"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/messaging"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/migration"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/operations"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/outbox"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reconciliation"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/rediscache"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reports"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/worker"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/web"
 )
 
 func Main(command string) {
@@ -43,6 +42,27 @@ func Main(command string) {
 	code := Run(ctx, command, os.Args[1:], os.Getenv, os.Stderr)
 	stop()
 	os.Exit(code)
+}
+
+func RunProbe(args []string) int {
+	if len(args) != 1 {
+		return 1
+	}
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Get(args[0])
+	if err != nil {
+		return 1
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }
 
 func Run(ctx context.Context, command string, args []string, get func(string) string, output io.Writer) int {
@@ -64,7 +84,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	}
 	if command == "migrate" {
 		if len(args) != 1 || !migration.ValidCommand(args[0]) {
-			return errors.New("usage: migrate status|init|adopt-legacy|up")
+			return errors.New("usage: migrate status|init|adopt-legacy|up|deploy")
 		}
 		if cfg.DatabaseURL == "" {
 			return errors.New("GO_DATABASE_URL is required for migrate")
@@ -72,25 +92,13 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	} else if len(args) != 0 {
 		return errors.New("unexpected command arguments")
 	}
+
 	var pool *pgxpool.Pool
 	var ping httpapi.Ping
 	var catalogStore httpapi.Catalog
 	var orderStore httpapi.OrderService
 	var deliveryStore *delivery.Store
-	var redisClient *rediscache.Client
-	var catalogCache *rediscache.CatalogCache
-
-	if cfg.RedisURL != "" {
-		var rErr error
-		redisClient, rErr = rediscache.NewClient(cfg.RedisURL)
-		if rErr != nil {
-			logger.Warn("redis_client_init_failed", "error", rErr.Error())
-		} else {
-			defer redisClient.Close()
-			catalogCache = rediscache.NewCatalogCache(redisClient, "", 5*time.Minute)
-			logger.Info("redis_connected", "url_configured", true)
-		}
-	}
+	catalogCache := catalog.NewMemoryCache(5 * time.Minute)
 
 	if cfg.DatabaseURL != "" {
 		var e error
@@ -107,6 +115,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			logger.Info("migration_status", "command", args[0], "state", result.State, "orders", result.Orders, "payments", result.Payments)
 			return nil
 		}
+		catalogCache = catalog.NewSharedMemoryCache(pool, 5*time.Minute)
 		catalogStore = &catalog.Store{Pool: pool, Invalidator: catalogCache}
 		realOrderStore := &orders.Store{Pool: pool, Invalidator: catalogCache}
 		_ = realOrderStore.InitializeActiveReservationsTelemetry(ctx)
@@ -141,8 +150,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 			}
 		}
 		if verifier != nil {
-			authService = auth.NewService(authStore, verifier, redisClient)
-
+			authService = auth.NewService(authStore, verifier)
 			if cfg.BootstrapOwnerEmail != "" {
 				authService.SetBootstrapOwnerEmail(cfg.BootstrapOwnerEmail)
 				bootstrapped, bErr := authService.BootstrapInitialOwner(ctx, cfg.BootstrapOwnerEmail)
@@ -155,205 +163,226 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		}
 	}
 
-	switch command {
-	case "api":
-		if pool != nil {
-			telemetry.RegisterPoolStats(pool)
-		}
-		listener, e := net.Listen("tcp", cfg.Address)
-		if e != nil {
-			return errors.New("HTTP listener unavailable")
-		}
-		defer listener.Close()
-		secConfig := httpapi.SecurityConfig{
-			AllowedOrigins:      cfg.AllowedOrigins,
-			TrustedProxies:      cfg.TrustedProxies,
-			ManagerSecret:       cfg.ManagerSecret,
-			MpesaCallbackSecret: cfg.MpesaCallbackSecret,
-		}
-		ncbaConfig := provider.NCBAConfig{
-			BaseURL:      cfg.NCBABaseURL,
-			Username:     cfg.NCBAUsername,
-			Password:     cfg.NCBAPassword,
-			PayBillNo:    cfg.NCBAPayBillNo,
-			AccountNo:    cfg.NCBAAccountNo,
-			IPNUsername:  cfg.NCBAIPNUsername,
-			IPNPassword:  cfg.NCBAIPNPassword,
-			IPNSecretKey: cfg.NCBAIPNSecretKey,
-		}
-		var paymentProv provider.PaymentProvider
-		if cfg.NCBAUsername != "" && cfg.NCBAPassword != "" {
-			ncbaClient, _ := provider.New(cfg.IOTimeout)
-			paymentProv, _ = provider.NewNCBA(ncbaConfig, ncbaClient)
-		}
-		var ops httpapi.OperationsService
-		var exch httpapi.ExchangeService
-		var rep httpapi.ReportService
-		if pool != nil {
-			ops = &operations.Store{Pool: pool, Invalidator: catalogCache}
-			exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
-			rep = &reports.Store{Pool: pool}
-		}
-		return httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, redisClient, catalogCache, authService, ops, exch, rep).Serve(ctx, listener, cfg.ShutdownTimeout, logger)
-	case "worker":
-		if pool == nil || orderStore == nil {
-			logger.Info("worker_idle", "mode", "no_database")
-			<-ctx.Done()
-			logger.Info("worker_stopped")
-			return nil
-		}
-		logger.Info("worker_started", "role", "background_reconciliation_and_expiry_sweep")
-		telemetry.RegisterPoolStats(pool)
-
-		metricsListener, mErr := net.Listen("tcp", cfg.WorkerMetricsAddr)
-		if mErr != nil {
-			return fmt.Errorf("worker metrics listener unavailable on %s: %w", cfg.WorkerMetricsAddr, mErr)
-		}
-		metricsServer := startWorkerMetricsServer(metricsListener, cfg.IOTimeout, ping, logger)
-		defer func() {
-			drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-			defer drainCancel()
-			_ = metricsServer.Shutdown(drainCtx)
-		}()
-
-		var paymentProv provider.PaymentProvider
-		if cfg.NCBAUsername != "" && cfg.NCBAPassword != "" {
-			ncbaConfig := provider.NCBAConfig{
-				BaseURL:      cfg.NCBABaseURL,
-				Username:     cfg.NCBAUsername,
-				Password:     cfg.NCBAPassword,
-				PayBillNo:    cfg.NCBAPayBillNo,
-				AccountNo:    cfg.NCBAAccountNo,
-				IPNUsername:  cfg.NCBAIPNUsername,
-				IPNPassword:  cfg.NCBAIPNPassword,
-				IPNSecretKey: cfg.NCBAIPNSecretKey,
-			}
-			ncbaClient, _ := provider.New(cfg.IOTimeout)
-			paymentProv, _ = provider.NewNCBA(ncbaConfig, ncbaClient)
-			defer paymentProv.Close()
-		}
-		reconciler := reconciliation.New(orderStore, paymentProv, reconciliation.DefaultConfig(), logger)
-
-		workerCtx, cancelWorker := context.WithCancel(ctx)
-		defer cancelWorker()
-
-		var msgWg sync.WaitGroup
-		if cfg.RabbitMQURL != "" {
-			msgWg.Add(1)
-			go func() {
-				defer msgWg.Done()
-				runMessagingWorker(workerCtx, pool, cfg.RabbitMQURL, logger)
-			}()
-		} else {
-			logger.Info("worker_messaging_disabled", "reason", "no_rabbitmq_url")
-		}
-		if len(cfg.KafkaBrokers) > 0 {
-			msgWg.Add(1)
-			go func() {
-				defer msgWg.Done()
-				runKafkaAnalyticsWorker(workerCtx, pool, cfg, logger)
-			}()
-		} else {
-			logger.Info("worker_kafka_analytics_disabled", "reason", "no_kafka_brokers")
-		}
-
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-
-		// Run immediate sweep on startup
-		if released, err := orderStore.ReleaseExpired(ctx, time.Now().UTC()); err != nil {
-			logger.Error("reservation_sweep_failed", "error", err.Error())
-		} else if released > 0 {
-			logger.Info("reservations_released", "count", released)
-		}
-		if deliveryStore != nil {
-			if expiredQuotes, err := deliveryStore.ExpireQuotes(ctx, time.Now().UTC()); err != nil {
-				logger.Error("quote_sweep_failed", "error", err.Error())
-			} else if expiredQuotes > 0 {
-				logger.Info("quotes_expired", "count", expiredQuotes)
-			}
-		}
-		if summary, err := reconciler.ReconcileStaleAttempts(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("reconciliation_sweep_failed", "error", err.Error())
-		} else if summary.Processed > 0 {
-			logger.Info("reconciliation_sweep_completed",
-				"processed", summary.Processed,
-				"succeeded", summary.Succeeded,
-				"failed", summary.Failed,
-				"pending", summary.Pending,
-				"exceptions_raised", summary.ExceptionsRaised,
-			)
-		}
-		if pool != nil {
-			if _, err := worker.SyncDLQGauge(ctx, pool); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("dlq_gauge_sync_failed", "error", err.Error())
-			}
-		}
-		reportStore := &reports.Store{Pool: pool}
-		if purged, err := reportStore.PurgeExpiredFunnelEvents(ctx, reports.DefaultFunnelRetention); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("funnel_purge_failed", "error", err.Error())
-		} else if purged > 0 {
-			logger.Info("funnel_events_purged", "count", purged)
-		}
-		retentionStore := &orders.Store{Pool: pool}
-		runRetentionSweep(ctx, retentionStore, logger)
-		retentionTicker := time.NewTicker(1 * time.Hour)
-		defer retentionTicker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				cancelWorker()
-				msgWg.Wait()
-				logger.Info("worker_stopped")
-				return nil
-			case <-retentionTicker.C:
-				sweepCtx, cancel := context.WithTimeout(ctx, cfg.IOTimeout)
-				runRetentionSweep(sweepCtx, retentionStore, logger)
-				cancel()
-			case <-ticker.C:
-				sweepCtx, cancel := context.WithTimeout(ctx, cfg.IOTimeout)
-				released, err := orderStore.ReleaseExpired(sweepCtx, time.Now().UTC())
-				if err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error("reservation_sweep_failed", "error", err.Error())
-				} else if released > 0 {
-					logger.Info("reservations_released", "count", released)
-				}
-				if deliveryStore != nil {
-					expiredQuotes, err := deliveryStore.ExpireQuotes(sweepCtx, time.Now().UTC())
-					if err != nil && !errors.Is(err, context.Canceled) {
-						logger.Error("quote_sweep_failed", "error", err.Error())
-					} else if expiredQuotes > 0 {
-						logger.Info("quotes_expired", "count", expiredQuotes)
-					}
-				}
-				if summary, err := reconciler.ReconcileStaleAttempts(sweepCtx); err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error("reconciliation_sweep_failed", "error", err.Error())
-				} else if summary.Processed > 0 {
-					logger.Info("reconciliation_sweep_completed",
-						"processed", summary.Processed,
-						"succeeded", summary.Succeeded,
-						"failed", summary.Failed,
-						"pending", summary.Pending,
-						"exceptions_raised", summary.ExceptionsRaised,
-					)
-				}
-				if purged, err := reportStore.PurgeExpiredFunnelEvents(sweepCtx, reports.DefaultFunnelRetention); err != nil && !errors.Is(err, context.Canceled) {
-					logger.Error("funnel_purge_failed", "error", err.Error())
-				} else if purged > 0 {
-					logger.Info("funnel_events_purged", "count", purged)
-				}
-				if pool != nil {
-					if _, err := worker.SyncDLQGauge(sweepCtx, pool); err != nil && !errors.Is(err, context.Canceled) {
-						logger.Error("dlq_gauge_sync_failed", "error", err.Error())
-					}
-				}
-				cancel()
-			}
-		}
-	default:
+	if command != "app" {
 		return errors.New("unknown command")
 	}
+
+	var maxConns int32
+	if pool != nil {
+		telemetry.RegisterPoolStats(pool)
+		maxConns = pool.Config().MaxConns
+	}
+	apiCatalogCache, startListener := selectAPICatalogCache(pool != nil, maxConns, catalogCache, logger)
+
+	listener, e := net.Listen("tcp", cfg.Address)
+	if e != nil {
+		return errors.New("HTTP listener unavailable")
+	}
+	defer listener.Close()
+
+	secConfig := httpapi.SecurityConfig{
+		AllowedOrigins:      cfg.AllowedOrigins,
+		TrustedProxies:      cfg.TrustedProxies,
+		ManagerSecret:       cfg.ManagerSecret,
+		MpesaCallbackSecret: cfg.MpesaCallbackSecret,
+	}
+	ncbaConfig := provider.NCBAConfig{
+		BaseURL:      cfg.NCBABaseURL,
+		Username:     cfg.NCBAUsername,
+		Password:     cfg.NCBAPassword,
+		PayBillNo:    cfg.NCBAPayBillNo,
+		AccountNo:    cfg.NCBAAccountNo,
+		IPNUsername:  cfg.NCBAIPNUsername,
+		IPNPassword:  cfg.NCBAIPNPassword,
+		IPNSecretKey: cfg.NCBAIPNSecretKey,
+	}
+	var paymentProv provider.PaymentProvider
+	if cfg.NCBAUsername != "" && cfg.NCBAPassword != "" {
+		ncbaClient, _ := provider.New(cfg.IOTimeout)
+		paymentProv, _ = provider.NewNCBA(ncbaConfig, ncbaClient)
+		if paymentProv != nil {
+			defer paymentProv.Close()
+		}
+	}
+
+	var ops httpapi.OperationsService
+	var exch httpapi.ExchangeService
+	var rep httpapi.ReportService
+	if pool != nil {
+		ops = &operations.Store{Pool: pool, Invalidator: catalogCache}
+		exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
+		rep = &reports.Store{Pool: pool}
+	}
+
+	apiServer := httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, apiCatalogCache, authService, ops, exch, rep)
+	seoOpts := web.SEOOptions{
+		PublicSiteURL:   cfg.PublicSiteURL,
+		IndexingEnabled: cfg.SEOIndexingEnabled,
+	}
+	webCatalog := catalogStore
+	if catalogStore != nil && apiCatalogCache != nil {
+		webCatalog = catalog.NewCachedReader(catalogStore, apiCatalogCache, cfg.IOTimeout)
+	}
+	server := &http.Server{
+		Addr:              cfg.Address,
+		Handler:           buildUnifiedHandler(apiServer.Handler(), webCatalog, seoOpts),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      cfg.IOTimeout + 5*time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+
+	bgCtx, cancelBg := context.WithCancel(ctx)
+	var bgWg sync.WaitGroup
+	if startListener {
+		bgWg.Add(1)
+		go func() {
+			defer bgWg.Done()
+			catalogCache.StartInvalidationListener(bgCtx)
+		}()
+	}
+	if pool != nil && orderStore != nil {
+		bgWg.Add(1)
+		go func() {
+			defer bgWg.Done()
+			runBackgroundLoops(bgCtx, pool, orderStore, deliveryStore, paymentProv, cfg.IOTimeout, logger)
+		}()
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	logger.Info("http_started", "addr", listener.Addr().String())
+
+	select {
+	case serveErr := <-done:
+		cancelBg()
+		bgWg.Wait()
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			return nil
+		}
+		return errors.New("HTTP server failed")
+	case <-ctx.Done():
+		apiServer.SetDraining(true)
+		drainCtx, cancelDrain := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		shutdownErr := server.Shutdown(drainCtx)
+		cancelDrain()
+		if shutdownErr != nil {
+			_ = server.Close()
+		}
+		<-done
+		cancelBg()
+		bgWg.Wait()
+		if shutdownErr != nil {
+			return errors.New("HTTP shutdown deadline exceeded")
+		}
+		logger.Info("http_stopped")
+		return nil
+	}
+}
+
+func buildUnifiedHandler(apiHandler http.Handler, catalogStore httpapi.Catalog, seo web.SEOOptions) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /health/live", apiHandler)
+	mux.Handle("GET /health/ready", apiHandler)
+	mux.Handle("/api/", apiHandler)
+	mux.Handle("/", web.Handler(catalogStore, seo))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/health/") {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, paymentProv provider.PaymentProvider, ioTimeout time.Duration, logger *slog.Logger) {
+	logger.Info("background_worker_started")
+	reconciler := reconciliation.New(orderStore, paymentProv, reconciliation.DefaultConfig(), logger)
+	reportStore := &reports.Store{Pool: pool}
+	retentionStore := &orders.Store{Pool: pool}
+
+	var msgWg sync.WaitGroup
+	msgWg.Add(1)
+	go func() {
+		defer msgWg.Done()
+		runInProcessOutboxWorkers(ctx, pool, ioTimeout, logger)
+	}()
+
+	runPeriodicSweep(ctx, pool, orderStore, deliveryStore, reconciler, reportStore, logger)
+	runRetentionSweep(ctx, retentionStore, logger)
+
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	retentionTicker := time.NewTicker(1 * time.Hour)
+	defer retentionTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			msgWg.Wait()
+			logger.Info("background_worker_stopped")
+			return
+		case <-retentionTicker.C:
+			sweepCtx, cancel := context.WithTimeout(ctx, ioTimeout)
+			runRetentionSweep(sweepCtx, retentionStore, logger)
+			cancel()
+		case <-ticker.C:
+			sweepCtx, cancel := context.WithTimeout(ctx, ioTimeout)
+			runPeriodicSweep(sweepCtx, pool, orderStore, deliveryStore, reconciler, reportStore, logger)
+			cancel()
+		}
+	}
+}
+
+func runPeriodicSweep(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, reconciler *reconciliation.Reconciler, reportStore *reports.Store, logger *slog.Logger) {
+	if released, err := orderStore.ReleaseExpired(ctx, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("reservation_sweep_failed", "error", err.Error())
+	} else if released > 0 {
+		logger.Info("reservations_released", "count", released)
+	}
+	if deliveryStore != nil {
+		if expiredQuotes, err := deliveryStore.ExpireQuotes(ctx, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("quote_sweep_failed", "error", err.Error())
+		} else if expiredQuotes > 0 {
+			logger.Info("quotes_expired", "count", expiredQuotes)
+		}
+	}
+	if summary, err := reconciler.ReconcileStaleAttempts(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("reconciliation_sweep_failed", "error", err.Error())
+	} else if summary.Processed > 0 {
+		logger.Info("reconciliation_sweep_completed",
+			"processed", summary.Processed,
+			"succeeded", summary.Succeeded,
+			"failed", summary.Failed,
+			"pending", summary.Pending,
+			"exceptions_raised", summary.ExceptionsRaised,
+		)
+	}
+	if purged, err := reportStore.PurgeExpiredFunnelEvents(ctx, reports.DefaultFunnelRetention); err != nil && !errors.Is(err, context.Canceled) {
+		logger.Error("funnel_purge_failed", "error", err.Error())
+	} else if purged > 0 {
+		logger.Info("funnel_events_purged", "count", purged)
+	}
+	if pool != nil {
+		if _, err := worker.SyncDLQGauge(ctx, pool); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("dlq_gauge_sync_failed", "error", err.Error())
+		}
+	}
+}
+
+func selectAPICatalogCache(hasPool bool, maxConns int32, cache httpapi.CatalogCacheProvider, logger *slog.Logger) (httpapi.CatalogCacheProvider, bool) {
+	if !hasPool {
+		return cache, false
+	}
+	if maxConns <= 1 {
+		if logger != nil {
+			logger.Warn("catalog_cache_disabled", "reason", "single_db_connection_pool")
+		}
+		return nil, false
+	}
+	return cache, true
 }
 
 func runRetentionSweep(ctx context.Context, orderStore interface {
@@ -377,221 +406,81 @@ func runRetentionSweep(ctx context.Context, orderStore interface {
 	}
 }
 
-func runMessagingWorker(ctx context.Context, pool *pgxpool.Pool, rabbitURL string, logger *slog.Logger) {
-	outboxStore := outbox.NewStore(pool)
-	backoff := 2 * time.Second
-
+func runAnalyticsBackfillWithRetry(ctx context.Context, backfiller interface {
+	BackfillToOutbox(context.Context) (int64, error)
+}, ioTimeout time.Duration, initialBackoff time.Duration, maxBackoff time.Duration, logger *slog.Logger) {
+	if initialBackoff <= 0 {
+		initialBackoff = 5 * time.Second
+	}
+	if maxBackoff < initialBackoff {
+		maxBackoff = initialBackoff
+	}
+	backoff := initialBackoff
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-
-		client, err := messaging.Dial(rabbitURL)
-		if err != nil {
-			logger.Warn("messaging_connect_failed", "error", err.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
+		attemptCtx, cancel := context.WithTimeout(ctx, ioTimeout)
+		backfilled, err := backfiller.BackfillToOutbox(attemptCtx)
+		cancel()
+		if err == nil {
+			if backfilled > 0 {
+				logger.Info("analytics_backfill_enqueued", "count", backfilled)
 			}
-		}
-
-		logger.Info("messaging_connected", "topology", messaging.ExchangeEvents)
-		backoff = 2 * time.Second
-
-		msgCtx, cancelMsg := context.WithCancel(ctx)
-		var wg sync.WaitGroup
-
-		pub := outbox.NewBackgroundPublisher(outboxStore, client, outbox.DefaultPublisherConfig(), logger)
-		cons := worker.NewNotificationConsumer(pool, client, logger)
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := pub.Start(msgCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("outbox_publisher_error", "error", err.Error())
-				cancelMsg()
-			}
-		}()
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := cons.Start(msgCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("notification_consumer_error", "error", err.Error())
-				cancelMsg()
-			}
-		}()
-
-		<-msgCtx.Done()
-		cancelMsg()
-		_ = client.Close()
-		wg.Wait()
-
-		if ctx.Err() != nil {
 			return
 		}
-
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			return
+		}
+		logger.Warn("analytics_backfill_failed", "error", err.Error(), "retry_in", backoff.String())
+		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(backoff):
+		case <-timer.C:
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
 		}
 	}
 }
 
-func runKafkaAnalyticsWorker(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, logger *slog.Logger) {
+func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, ioTimeout time.Duration, logger *slog.Logger) {
 	outboxStore := outbox.NewStore(pool)
-	analyticsStore := analytics.NewStore(pool, cfg.KafkaConsumerGroup)
-	kCfg := analytics.ClientConfig{
-		Brokers:       cfg.KafkaBrokers,
-		Topic:         cfg.KafkaTopic,
-		ConsumerGroup: cfg.KafkaConsumerGroup,
-		RetentionMs:   cfg.KafkaRetentionMs,
-		TLS:           cfg.KafkaTLS,
-		SASLMechanism: cfg.KafkaSASLMechanism,
-		SASLUsername:  cfg.KafkaSASLUsername,
-		SASLPassword:  cfg.KafkaSASLPassword,
-	}
-	backoff := 2 * time.Second
+	analyticsStore := analytics.NewStore(pool, analytics.DefaultConsumerGroup)
+	notifConsumer := worker.NewNotificationConsumer(pool, nil, logger)
 
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		backfillCtx, cancelBackfill := context.WithTimeout(ctx, cfg.IOTimeout)
-		backfilled, bfErr := analyticsStore.BackfillToOutbox(backfillCtx)
-		cancelBackfill()
-		if bfErr != nil {
-			logger.Warn("kafka_backfill_failed", "error", bfErr.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
-			}
-		}
-		if backfilled > 0 {
-			logger.Info("kafka_backfill_enqueued", "count", backfilled)
-		}
-
-		ensureCtx, cancelEnsure := context.WithTimeout(ctx, cfg.IOTimeout)
-		err := analytics.EnsureTopicWithConfig(ensureCtx, kCfg)
-		cancelEnsure()
-		if err != nil {
-			logger.Warn("kafka_ensure_topic_failed", "topic", cfg.KafkaTopic, "error", err.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
-			}
-		}
-
-		prod, err := analytics.NewProducerWithConfig(kCfg)
-		if err != nil {
-			logger.Warn("kafka_producer_init_failed", "error", err.Error(), "retry_in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-				if backoff < 30*time.Second {
-					backoff *= 2
-				}
-				continue
-			}
-		}
-
-		logger.Info("kafka_analytics_connected", "topic", cfg.KafkaTopic, "group", cfg.KafkaConsumerGroup, "tls", cfg.KafkaTLS, "sasl", cfg.KafkaSASLMechanism != "")
-		backoff = 2 * time.Second
-
-		kCtx, cancelK := context.WithCancel(ctx)
-		var wg sync.WaitGroup
-
-		pubCfg := outbox.DefaultPublisherConfig()
-		pubCfg.Destination = outbox.DestinationKafka
-		pub := outbox.NewBackgroundPublisher(outboxStore, prod, pubCfg, logger)
-		cons := analytics.NewConsumerWithConfig(kCfg, analyticsStore, logger)
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := pub.Start(kCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("kafka_outbox_publisher_error", "error", err.Error())
-				cancelK()
-			}
-		}()
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := cons.Start(kCtx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("kafka_analytics_consumer_error", "error", err.Error())
-				cancelK()
-			}
-		}()
-
-		<-kCtx.Done()
-		cancelK()
-		_ = prod.Close()
-		wg.Wait()
-
-		if ctx.Err() != nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-	}
-}
-
-func startWorkerMetricsServer(listener net.Listener, ioTimeout time.Duration, ping httpapi.Ping, logger *slog.Logger) *http.Server {
-	metricsMux := http.NewServeMux()
-	metricsMux.Handle("/metrics", telemetry.Handler())
-	metricsMux.HandleFunc("/health/live", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-	metricsMux.HandleFunc("/health/ready", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if ping != nil {
-			if pErr := ping(r.Context()); pErr != nil {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = w.Write([]byte(`{"status":"unhealthy"}`))
-				return
-			}
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ready"}`))
-	})
-
-	server := &http.Server{
-		Handler:           metricsMux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       ioTimeout,
-		WriteTimeout:      ioTimeout,
-	}
-
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
-		if sErr := server.Serve(listener); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
-			logger.Error("worker_metrics_server_failed", "error", sErr.Error())
+		defer wg.Done()
+		runAnalyticsBackfillWithRetry(ctx, analyticsStore, ioTimeout, 5*time.Second, 30*time.Second, logger)
+	}()
+
+	notifCfg := outbox.DefaultPublisherConfig()
+	notifCfg.UnlimitedRetries = true
+	notifPub := outbox.NewBackgroundPublisher(outboxStore, notifConsumer, notifCfg, logger)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := notifPub.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("outbox_notifications_error", "error", err.Error())
 		}
 	}()
 
-	logger.Info("worker_metrics_started", "addr", listener.Addr().String())
-	return server
+	analyticsCfg := outbox.DefaultPublisherConfig()
+	analyticsCfg.Destination = outbox.DestinationKafka
+	analyticsCfg.UnlimitedRetries = true
+	analyticsPub := outbox.NewBackgroundPublisher(outboxStore, analyticsStore, analyticsCfg, logger)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := analyticsPub.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("outbox_analytics_error", "error", err.Error())
+		}
+	}()
+
+	wg.Wait()
 }

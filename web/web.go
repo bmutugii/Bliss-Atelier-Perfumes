@@ -64,10 +64,9 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 		return products
 	}
 
-	render := func(w http.ResponseWriter, r *http.Request, title string, pageScript string, page templ.Component) {
+	renderWithProducts := func(w http.ResponseWriter, r *http.Request, title string, pageScript string, products []catalog.Product, page templ.Component) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		products := fetchProducts(r)
 		metadata := SEOMetadata{}
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
 			metadata = SEOMetadata{
@@ -78,6 +77,9 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 		if err := LayoutSEO(title, pageScript, products, metadata, page).Render(r.Context(), w); err != nil {
 			http.Error(w, "render error", http.StatusInternalServerError)
 		}
+	}
+	render := func(w http.ResponseWriter, r *http.Request, title string, pageScript string, page templ.Component) {
+		renderWithProducts(w, r, title, pageScript, fetchProducts(r), page)
 	}
 	noindexError := func(w http.ResponseWriter, msg string, code int) {
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -184,6 +186,26 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 			render(w, r, "Your order", "/static/checkout.js", CheckoutPage())
 		})
+		mux.HandleFunc(method+" /order/{id}/confirmation", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Order Confirmation", "/static/order-confirmation.js", OrderConfirmationPage())
+		})
+		mux.HandleFunc(method+" /order-confirmation", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Order Confirmation", "/static/order-confirmation.js", OrderConfirmationPage())
+		})
+		mux.HandleFunc(method+" /order/{id}/track", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Track Order", "/static/order-tracking.js", OrderTrackingPage())
+		})
+		mux.HandleFunc(method+" /track-order", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Track Order", "/static/order-tracking.js", OrderTrackingPage())
+		})
+		mux.HandleFunc(method+" /orders/track", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			render(w, r, "Track Order", "/static/order-tracking.js", OrderTrackingPage())
+		})
 	}
 	for _, path := range []string{"/admin", "/admin/orders", "/admin/counter", "/admin/exchanges", "/admin/inventory", "/admin/payments", "/admin/reports", "/admin/users", "/admin/audit-logs"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
@@ -193,31 +215,23 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 			render(w, r, "Dashboard", "/static/dashboard.js", DashboardPage(nil))
 		})
 	}
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Collection", "/static/app.js", IndexPage(fetchProducts(r)))
-	})
-	mux.HandleFunc("HEAD /{$}", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Collection", "/static/app.js", IndexPage(fetchProducts(r)))
-	})
-	mux.HandleFunc("GET /index.html", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Collection", "/static/app.js", IndexPage(fetchProducts(r)))
-	})
-	mux.HandleFunc("HEAD /index.html", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Collection", "/static/app.js", IndexPage(fetchProducts(r)))
-	})
+	renderIndex := func(w http.ResponseWriter, r *http.Request) {
+		products := fetchProducts(r)
+		renderWithProducts(w, r, "Collection", "/static/app.js", products, IndexPage(products))
+	}
+	mux.HandleFunc("GET /{$}", renderIndex)
+	mux.HandleFunc("HEAD /{$}", renderIndex)
+	mux.HandleFunc("GET /index.html", renderIndex)
+	mux.HandleFunc("HEAD /index.html", renderIndex)
 
-	mux.HandleFunc("GET /dashboard", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Dashboard", "/static/dashboard.js", DashboardPage(fetchProducts(r)))
-	})
-	mux.HandleFunc("HEAD /dashboard", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Dashboard", "/static/dashboard.js", DashboardPage(fetchProducts(r)))
-	})
-	mux.HandleFunc("GET /dashboard.html", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Dashboard", "/static/dashboard.js", DashboardPage(fetchProducts(r)))
-	})
-	mux.HandleFunc("HEAD /dashboard.html", func(w http.ResponseWriter, r *http.Request) {
-		render(w, r, "Dashboard", "/static/dashboard.js", DashboardPage(fetchProducts(r)))
-	})
+	renderDashboard := func(w http.ResponseWriter, r *http.Request) {
+		products := fetchProducts(r)
+		renderWithProducts(w, r, "Dashboard", "/static/dashboard.js", products, DashboardPage(products))
+	}
+	mux.HandleFunc("GET /dashboard", renderDashboard)
+	mux.HandleFunc("HEAD /dashboard", renderDashboard)
+	mux.HandleFunc("GET /dashboard.html", renderDashboard)
+	mux.HandleFunc("HEAD /dashboard.html", renderDashboard)
 
 	mux.HandleFunc("GET /cart", func(w http.ResponseWriter, r *http.Request) {
 		render(w, r, "Cart", "/static/cart.js", CartPage())
@@ -230,6 +244,32 @@ func Handler(catalogStore httpapi.Catalog, options ...SEOOptions) http.Handler {
 	})
 	mux.HandleFunc("HEAD /cart.html", func(w http.ResponseWriter, r *http.Request) {
 		render(w, r, "Cart", "/static/cart.js", CartPage())
+	})
+
+	mux.HandleFunc("GET /wishlist", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "Wishlist", "/static/wishlist.js", WishlistPage())
+	})
+	mux.HandleFunc("HEAD /wishlist", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "Wishlist", "/static/wishlist.js", WishlistPage())
+	})
+	mux.HandleFunc("GET /wishlist.html", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "Wishlist", "/static/wishlist.js", WishlistPage())
+	})
+	mux.HandleFunc("HEAD /wishlist.html", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "Wishlist", "/static/wishlist.js", WishlistPage())
+	})
+
+	mux.HandleFunc("GET /account", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
+	})
+	mux.HandleFunc("HEAD /account", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
+	})
+	mux.HandleFunc("GET /account.html", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
+	})
+	mux.HandleFunc("HEAD /account.html", func(w http.ResponseWriter, r *http.Request) {
+		render(w, r, "My Account", "/static/account.js", AccountPage())
 	})
 
 	mux.HandleFunc("GET /checkout", func(w http.ResponseWriter, r *http.Request) {

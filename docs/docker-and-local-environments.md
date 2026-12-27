@@ -1,19 +1,17 @@
 # Docker configuration and local environments
 
-Status: the [R07 core stack and runnable setup](docker-core.md) now implement the frontend/API/Postgres, migration and fake-provider portion of this contract. The infrastructure/observability overlays below remain specifications for later slices. See [local evidence](evidence/r07-docker-core.md).
+Status: the [R07 core stack and runnable setup](docker-core.md) implements the unified Go `app`, PostgreSQL (`db`), one-shot `migrate`, and `fake-provider` stack in `compose.yaml`. Redis, RabbitMQ, Kafka, Prometheus/Grafana overlays, and separate `api`/`frontend`/`worker` containers were retired in Slices A–D of [simplification-plan.md](simplification-plan.md). See [local evidence](evidence/r07-docker-core.md).
 
 ## Configuration files
 
-| File                          | Responsibility                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------ |
-| `backend/Dockerfile`          | Implemented Go compilation and non-root runtime; tests run separately                |
-| `.dockerignore`               | Root build-context allowlist excluding environment files, keys and local credentials |
-| `frontend/Dockerfile`         | Static frontend HTTP serving and same-origin API proxy                               |
-| `backend/cmd/web/main.go`     | Implemented fixed-upstream `/api/` proxy and static assets; forwarded header policy  |
-| `compose.yaml`                | Core frontend/API/Postgres development environment                                   |
-| `compose.infrastructure.yaml` | Planned Redis/RabbitMQ/Kafka/worker profile or overlay                               |
-| `compose.observability.yaml`  | Planned metrics/dashboards/collector overlay                                         |
-| `.env.example`                | Root Compose non-secret placeholders; never real credentials                         |
+| File                    | Responsibility                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| `Dockerfile`            | Multi-stage Go compilation and non-root scratch runtime (`app`, `migrate`, `devstack`, `fakeprovider`, `stock`) |
+| `.dockerignore`         | Root build-context allowlist excluding environment files, keys and local credentials |
+| `cmd/app/main.go`       | Unified Go entrypoint serving Templ SSR (`/`), `/api/`, `/health/*`, background workers, and `probe` |
+| `compose.yaml`          | Core unified `app` + PostgreSQL + `migrate` + `fake-provider` development environment |
+| `compose.staging.yaml`  | Digest-pinned staging topology with PostgreSQL, `migrate`, unified `app`, and Caddy HTTPS proxy |
+| `.env.example`          | Root Compose non-secret placeholders; never real credentials                         |
 
 Final paths follow implementation decisions, with docs updated together. Browser uses public frontend origin; API connects to service DNS names internally. `localhost` inside a container is that container. Callback URLs must be publicly reachable HTTPS for sandbox/provider checks; a local service name is not a public callback endpoint.
 
@@ -25,13 +23,13 @@ Exclude secrets from build context and layers. No latest tags; record reviewed i
 
 ## Compose service contract
 
-Core services: frontend, API, Postgres and a one-shot migration service. Readiness depends on actual DB/schema availability; process startup ordering alone is insufficient. API liveness stays independent of external provider. Seed only synthetic/dev data through an explicit command.
+Core services: unified `app`, PostgreSQL (`db`), one-shot `migrate`, and local `fake-provider`. Readiness depends on actual DB/schema availability; process startup ordering alone is insufficient. Liveness stays independent of external provider. Seed only synthetic/dev data through an explicit command.
 
-Infrastructure: Redis cache/limits with documented eviction policy, RabbitMQ durable queues/confirmations/DLQ, Kafka with correct internal advertised listeners, topic retention and partitions, bounded worker concurrency. Separate cache and security/session policies as needed. A single broker node is a learning setup, not HA. Profiles/overlays allow limited hardware to run targeted tests, but the final integrated drill includes all required infrastructure.
+Infrastructure: PostgreSQL is the sole stateful dependency (Redis, RabbitMQ, and Kafka were removed in Slices B–C). Catalog caching uses an in-process TTL cache synchronized across processes via PostgreSQL `LISTEN`/`NOTIFY`, rate limiting runs in-memory per IP/route, and transactional outbox events dispatch in-process with durable deduplication and dead-letter tracking in PostgreSQL.
 
-Observability: telemetry collector, Prometheus/Grafana or equivalent, provisioned local dashboards. Restrict DB/broker/admin ports to loopback if host access is needed; otherwise keep internal. Development-only default credentials must never enter a public environment. Application connects with separate DB/queue credentials and least privilege where feasible.
+Observability: structured JSON logging (`log/slog`) with correlation IDs plus `/health/live` and `/health/ready` probes (Prometheus/Grafana scraping and the unauthenticated `/metrics` endpoint were retired in Slices A and D). Restrict database and internal service ports to the private Compose network. Development-only default credentials must never enter a public environment. Application connects with separate DB credentials (`bliss_migrator`, `bliss_runtime`, `bliss_catalog`) and least privilege.
 
-Named volumes preserve local DB/broker data across restarts. `down --volumes` destroys it: document this clearly in the actual runbook and never use it as routine cleanup. Backups go outside the container and restore is tested into a separate volume/environment. Secret files stay untracked; redact config output before sharing because Compose renders environment values.
+Named volumes preserve local PostgreSQL data across restarts. `down --volumes` destroys it: document this clearly in the actual runbook and never use it as routine cleanup. Backups go outside the container and restore is tested into a separate volume/environment. Secret files stay untracked; redact config output before sharing because Compose renders environment values.
 
 ## Acceptance
 

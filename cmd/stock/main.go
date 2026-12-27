@@ -111,7 +111,7 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	s := catalog.Store{Pool: pool}
+	s := catalog.Store{Pool: pool, Invalidator: catalog.NewSharedMemoryCache(pool, 0)}
 	switch os.Args[1] {
 	case "apply":
 		var b catalog.Batch

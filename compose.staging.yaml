@@ -1,11 +1,7 @@
-# Standalone staging/production Compose topology for R28.
-# - Digest-pinned / pre-built immutable images only (no build: directives).
-# - Single Go writer (api + worker); no legacy Express runtime and no fake-provider shadow STK.
-# - Same-origin reverse proxy (caddy) terminates HTTP/HTTPS and forwards /api/* to api:5001.
 name: ${COMPOSE_PROJECT_NAME:-bliss-staging}
 
 x-app: &app
-  image: ${BLISS_BACKEND_IMAGE:?BLISS_BACKEND_IMAGE (name@sha256:... or immutable tag) is required}
+  image: ${BLISS_APP_IMAGE:?BLISS_APP_IMAGE (name@sha256:... or immutable tag) is required}
   user: "10001:10001"
   read_only: true
   cap_drop: [ALL]
@@ -51,55 +47,28 @@ services:
 
   migrate:
     <<: *app
-    entrypoint: [/app/devstack]
-    command: [migrate]
+    entrypoint: [/app/migrate]
+    command: [deploy]
     environment:
-      BLISS_LOCAL_DEV: ${BLISS_LOCAL_DEV:-0}
       GO_DATABASE_URL_FILE: /run/secrets/migrator_url
+      GO_IO_TIMEOUT: ${GO_MIGRATE_TIMEOUT:-30s}
     secrets: [migrator_url]
     depends_on:
       db: { condition: service_healthy }
     restart: "no"
 
-  redis:
-    image: redis:7-alpine
-    user: "999:999"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    pids_limit: 64
-    mem_limit: 128m
-    cpus: 0.5
-    networks: [private]
-    command:
-      [
-        "redis-server",
-        "--save",
-        "",
-        "--appendonly",
-        "no",
-        "--maxmemory",
-        "64mb",
-        "--maxmemory-policy",
-        "volatile-lru",
-      ]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-
-  api:
+  app:
     <<: *app
     networks: [edge, private]
     environment:
-      GO_HTTP_ADDR: 0.0.0.0:5001
+      GO_HTTP_ADDR: 0.0.0.0:8080
       GO_DATABASE_URL_FILE: /run/secrets/runtime_url
       GO_REQUIRE_SCHEMA: "true"
       GO_IO_TIMEOUT: 15s
       GO_DB_MAX_CONNECTIONS: "16"
       GO_TRUSTED_PROXIES: ${GO_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
-      GO_REDIS_URL: "redis://redis:6379/0"
+      GO_PUBLIC_SITE_URL: ${GO_PUBLIC_SITE_URL:-}
+      GO_SEO_INDEXING_ENABLED: ${GO_SEO_INDEXING_ENABLED:-false}
       GO_GOOGLE_CLIENT_ID: ${GO_GOOGLE_CLIENT_ID:-}
       GO_GOOGLE_CLIENT_SECRET: ${GO_GOOGLE_CLIENT_SECRET:-}
       GO_GOOGLE_REDIRECT_URL: ${GO_GOOGLE_REDIRECT_URL:-}
@@ -115,31 +84,8 @@ services:
     secrets: [runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }
-      redis: { condition: service_healthy }
     healthcheck:
-      test: [CMD, /app/probe, "http://127.0.0.1:5001/health/ready"]
-      interval: 3s
-      timeout: 4s
-      retries: 15
-
-  frontend:
-    <<: *app
-    image: ${BLISS_FRONTEND_IMAGE:?BLISS_FRONTEND_IMAGE is required}
-    entrypoint: ["/app/web"]
-    environment:
-      GO_HTTP_ADDR: 0.0.0.0:8080
-      GO_DATABASE_URL_FILE: /run/secrets/catalog_url
-      GO_REQUIRE_SCHEMA: "false"
-      GO_IO_TIMEOUT: 15s
-      GO_DB_MAX_CONNECTIONS: "8"
-      GO_PUBLIC_SITE_URL: ${GO_PUBLIC_SITE_URL:-}
-      GO_SEO_INDEXING_ENABLED: ${GO_SEO_INDEXING_ENABLED:-false}
-    networks: [edge, private]
-    secrets: [catalog_url]
-    depends_on:
-      api: { condition: service_healthy }
-    healthcheck:
-      test: [CMD, /app/probe, "http://127.0.0.1:8080/api/health/ready"]
+      test: [CMD, /app/app, probe, "http://127.0.0.1:8080/api/health/ready"]
       interval: 3s
       timeout: 4s
       retries: 15
@@ -161,8 +107,7 @@ services:
       - caddy_config:/config
     networks: [edge]
     depends_on:
-      api: { condition: service_healthy }
-      frontend: { condition: service_healthy }
+      app: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/api/health/live"]
       interval: 3s
@@ -192,5 +137,3 @@ secrets:
     file: ${BLISS_SECRET_DIR:?BLISS_SECRET_DIR is required}/migrator_url
   runtime_url:
     file: ${BLISS_SECRET_DIR:?BLISS_SECRET_DIR is required}/runtime_url
-  catalog_url:
-    file: ${BLISS_SECRET_DIR:?BLISS_SECRET_DIR is required}/catalog_url

@@ -17,4 +17,4 @@ Executed `powershell -ExecutionPolicy Bypass -File ./scripts/Test-StagingPromoti
 
 ## Open Blockers & Legacy Retention
 - **Public-host blocker retained:** No public Oracle Always Free VM or live domain is provisioned yet (`docs/adr/003-zero-budget-hosting.md`), and Cloudflare Workers Free Tier cannot host the Go + PostgreSQL + Redis + RabbitMQ stack directly (though Cloudflare DNS/TLS/Tunnel can front a future origin VM). Live public HTTPS staging and live M-Pesa callback delivery remain blocked until a VM/domain is provisioned.
-- **Legacy runtime retained:** `legacy/` is excluded from `compose.staging.yaml` (zero concurrent writers) and retained in the repository per Issue #34 (`Legacy runtime removed only after evidence`) until public staging/acceptance evidence is signed off.
+- **Legacy runtime removed:** At the time of this R28 rehearsal, `legacy/` was excluded from `compose.staging.yaml` (zero concurrent writers); it was subsequently removed from the repository in Slice A of [simplification-plan.md](../simplification-plan.md) (retaining only the immutable SQL baseline archive under `testdata/legacy/`).

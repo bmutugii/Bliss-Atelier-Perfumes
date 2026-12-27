@@ -37,36 +37,15 @@ type Config struct {
 	NCBAIPNSecretKey    string
 	MpesaCallbackSecret string
 
-	// RabbitMQ messaging configuration
-	RabbitMQURL string
-
-	// Kafka analytics streaming configuration
-	KafkaBrokers       []string
-	KafkaTopic         string
-	KafkaConsumerGroup string
-	KafkaRetentionMs   int64
-	KafkaTLS           bool
-	KafkaSASLMechanism string
-	KafkaSASLUsername  string
-	KafkaSASLPassword  string
-
-	// Redis caching & rate limiting configuration
-	RedisURL string
-
-	// Google OIDC & Identity configuration
 	GoogleClientID      string
 	GoogleClientSecret  string
 	GoogleRedirectURL   string
 	BootstrapOwnerEmail string
 	LocalDev            bool
-
-	// Background worker telemetry configuration
-	WorkerMetricsAddr string
 }
 
-// Load uses separate GO_ settings so the legacy backend remains independent.
 func Load(get func(string) string) (Config, error) {
-	c := Config{Address: "127.0.0.1:5001", WorkerMetricsAddr: "127.0.0.1:5002", IOTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second, MaxConnections: 4}
+	c := Config{Address: "127.0.0.1:8080", IOTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second, MaxConnections: 4}
 	c.PublicSiteURL = strings.TrimRight(strings.TrimSpace(get("GO_PUBLIC_SITE_URL")), "/")
 	if c.PublicSiteURL != "" {
 		u, err := url.Parse(c.PublicSiteURL)
@@ -90,15 +69,6 @@ func Load(get func(string) string) (Config, error) {
 	n, portErr := strconv.Atoi(port)
 	if err != nil || portErr != nil || n < 1 || n > 65535 || (host != "localhost" && net.ParseIP(host) == nil) {
 		return Config{}, errors.New("GO_HTTP_ADDR must contain an IP or localhost and a valid port")
-	}
-
-	if v := get("GO_WORKER_METRICS_ADDR"); v != "" {
-		c.WorkerMetricsAddr = v
-	}
-	wHost, wPort, wErr := net.SplitHostPort(c.WorkerMetricsAddr)
-	wN, wPortErr := strconv.Atoi(wPort)
-	if wErr != nil || wPortErr != nil || wN < 0 || wN > 65535 || (wHost != "localhost" && net.ParseIP(wHost) == nil) {
-		return Config{}, errors.New("GO_WORKER_METRICS_ADDR must contain an IP or localhost and a valid port")
 	}
 	for _, entry := range []struct {
 		key    string
@@ -223,107 +193,6 @@ func Load(get func(string) string) (Config, error) {
 			return Config{}, errors.New("GO_MPESA_CALLBACK_SECRET_FILE could not be read")
 		}
 		c.MpesaCallbackSecret = strings.TrimSpace(string(data))
-	}
-
-	c.RabbitMQURL = strings.TrimSpace(get("GO_RABBITMQ_URL"))
-	if path := get("GO_RABBITMQ_URL_FILE"); path != "" {
-		if c.RabbitMQURL != "" {
-			return Config{}, errors.New("set only one of GO_RABBITMQ_URL and GO_RABBITMQ_URL_FILE")
-		}
-		file, e := os.Open(path)
-		if e != nil {
-			return Config{}, errors.New("GO_RABBITMQ_URL_FILE could not be read")
-		}
-		data, e := io.ReadAll(io.LimitReader(file, 8193))
-		_ = file.Close()
-		if e != nil || len(data) > 8192 {
-			return Config{}, errors.New("GO_RABBITMQ_URL_FILE could not be read")
-		}
-		c.RabbitMQURL = strings.TrimSpace(string(data))
-	}
-
-	if v := strings.TrimSpace(get("GO_KAFKA_BROKERS")); v != "" {
-		for _, b := range strings.Split(v, ",") {
-			if s := strings.TrimSpace(b); s != "" {
-				c.KafkaBrokers = append(c.KafkaBrokers, s)
-			}
-		}
-	}
-	c.KafkaTopic = strings.TrimSpace(get("GO_KAFKA_TOPIC"))
-	if c.KafkaTopic == "" {
-		c.KafkaTopic = "bliss.analytics.events.v1"
-	}
-	c.KafkaConsumerGroup = strings.TrimSpace(get("GO_KAFKA_CONSUMER_GROUP"))
-	if c.KafkaConsumerGroup == "" {
-		c.KafkaConsumerGroup = "bliss-analytics-consumer"
-	}
-	c.KafkaRetentionMs = 90 * 24 * 60 * 60 * 1000
-	if v := strings.TrimSpace(get("GO_KAFKA_RETENTION_MS")); v != "" {
-		ms, e := strconv.ParseInt(v, 10, 64)
-		if e != nil || ms < 60000 {
-			return Config{}, errors.New("GO_KAFKA_RETENTION_MS must be an integer >= 60000")
-		}
-		c.KafkaRetentionMs = ms
-	}
-	if v := strings.TrimSpace(get("GO_KAFKA_TLS")); v != "" {
-		if v != "true" && v != "false" {
-			return Config{}, errors.New("GO_KAFKA_TLS must be true or false")
-		}
-		c.KafkaTLS = v == "true"
-	}
-	c.KafkaSASLMechanism = strings.ToLower(strings.TrimSpace(get("GO_KAFKA_SASL_MECHANISM")))
-	c.KafkaSASLUsername = strings.TrimSpace(get("GO_KAFKA_SASL_USERNAME"))
-	c.KafkaSASLPassword = strings.TrimSpace(get("GO_KAFKA_SASL_PASSWORD"))
-	if path := get("GO_KAFKA_SASL_PASSWORD_FILE"); path != "" {
-		if c.KafkaSASLPassword != "" {
-			return Config{}, errors.New("set only one of GO_KAFKA_SASL_PASSWORD and GO_KAFKA_SASL_PASSWORD_FILE")
-		}
-		file, e := os.Open(path)
-		if e != nil {
-			return Config{}, errors.New("GO_KAFKA_SASL_PASSWORD_FILE could not be read")
-		}
-		data, e := io.ReadAll(io.LimitReader(file, 8193))
-		_ = file.Close()
-		if e != nil || len(data) > 8192 {
-			return Config{}, errors.New("GO_KAFKA_SASL_PASSWORD_FILE could not be read")
-		}
-		c.KafkaSASLPassword = strings.TrimSpace(string(data))
-	}
-	if c.KafkaSASLMechanism != "" {
-		switch c.KafkaSASLMechanism {
-		case "plain", "scram-sha-256", "scram-sha-512":
-		default:
-			return Config{}, errors.New("GO_KAFKA_SASL_MECHANISM must be plain, scram-sha-256, or scram-sha-512")
-		}
-		if c.KafkaSASLUsername == "" || c.KafkaSASLPassword == "" {
-			return Config{}, errors.New("GO_KAFKA_SASL_USERNAME and GO_KAFKA_SASL_PASSWORD are required when GO_KAFKA_SASL_MECHANISM is set")
-		}
-	}
-
-	c.RedisURL = strings.TrimSpace(get("GO_REDIS_URL"))
-	if path := get("GO_REDIS_URL_FILE"); path != "" {
-		if c.RedisURL != "" {
-			return Config{}, errors.New("set only one of GO_REDIS_URL and GO_REDIS_URL_FILE")
-		}
-		file, e := os.Open(path)
-		if e != nil {
-			return Config{}, errors.New("GO_REDIS_URL_FILE could not be read")
-		}
-		data, e := io.ReadAll(io.LimitReader(file, 8193))
-		_ = file.Close()
-		if e != nil || len(data) > 8192 {
-			return Config{}, errors.New("GO_REDIS_URL_FILE could not be read")
-		}
-		c.RedisURL = strings.TrimSpace(string(data))
-		if c.RedisURL == "" {
-			return Config{}, errors.New("GO_REDIS_URL_FILE is empty")
-		}
-	}
-	if c.RedisURL != "" {
-		u, e := url.Parse(c.RedisURL)
-		if e != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Host == "" {
-			return Config{}, errors.New("GO_REDIS_URL must be a valid redis:// or rediss:// URL")
-		}
 	}
 
 	c.GoogleClientID = strings.TrimSpace(get("GO_GOOGLE_CLIENT_ID"))

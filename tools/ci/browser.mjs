@@ -2,7 +2,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 
-const origin = process.env.SMOKE_ORIGIN || "http://frontend:8080";
+const origin = process.env.SMOKE_ORIGIN || "http://app:8080";
 const output = process.env.REPORT_DIR || "/reports";
 mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({ headless: true });

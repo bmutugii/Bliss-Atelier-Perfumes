@@ -3,8 +3,9 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/localhttp"
 	"net/http"
+
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/localhttp"
 )
 
 func handler() http.Handler {

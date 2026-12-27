@@ -15,7 +15,7 @@ $v1Tag = 'r28-v1-' + $runId
 $v2Tag = 'r28-v2-' + $runId
 
 $previous = @{}
-foreach ($k in @('COMPOSE_PROJECT_NAME','BLISS_SECRET_DIR','BLISS_HTTP_PORT','BLISS_HTTPS_PORT','BLISS_BACKEND_IMAGE','BLISS_FRONTEND_IMAGE','BLISS_POSTGRES_IMAGE','BLISS_LOCAL_DEV','BLISS_SITE_ADDRESS','POSTGRES_DB')) {
+foreach ($k in @('COMPOSE_PROJECT_NAME','BLISS_SECRET_DIR','BLISS_HTTP_PORT','BLISS_HTTPS_PORT','BLISS_APP_IMAGE','BLISS_POSTGRES_IMAGE','BLISS_LOCAL_DEV','BLISS_SITE_ADDRESS','POSTGRES_DB')) {
     $previous[$k] = [Environment]::GetEnvironmentVariable($k, 'Process')
 }
 
@@ -39,13 +39,13 @@ try {
     Push-Location $v1Worktree
     try {
         $env:BLISS_IMAGE_TAG = $v1Tag
-        & docker compose -f compose.yaml build db api frontend
+        & docker compose -f compose.yaml build db app
         if ($LASTEXITCODE -ne 0) { throw 'v1 image build failed' }
     } finally {
         Pop-Location
     }
 
-    $manifestRecords = foreach ($svc in @('backend','frontend','postgres')) {
+    $manifestRecords = foreach ($svc in @('app','postgres')) {
         $img = "bliss-${svc}:$v1Tag"
         $id = (docker image inspect --format '{{.Id}}' $img).Trim()
         $tar = Join-Path $evidenceDir "bliss-$svc.tar"
@@ -88,8 +88,7 @@ try {
     $env:BLISS_SITE_ADDRESS = ':80'
     $env:BLISS_LOCAL_DEV = '1'
     $env:POSTGRES_DB = 'bliss_dev'
-    $env:BLISS_BACKEND_IMAGE = "bliss-backend:$v1Tag"
-    $env:BLISS_FRONTEND_IMAGE = "bliss-frontend:$v1Tag"
+    $env:BLISS_APP_IMAGE = "bliss-app:$v1Tag"
     $env:BLISS_POSTGRES_IMAGE = "bliss-postgres:$v1Tag"
 
     StagingCompose config --quiet
@@ -114,29 +113,21 @@ UPDATE public.catalog_product SET stock=5, opened=true WHERE id='p1';
     $orderId = $created.order.id
     if (-not $orderId) { throw 'Failed to create in-flight order on v1' }
 
-    # 3. Build distinct v2 candidate images from current HEAD source tree and verify in-flight order survives promotion.
-    docker build -t "bliss-backend:$v2Tag" -f Dockerfile .
-    if ($LASTEXITCODE -ne 0) { throw 'v2 backend image build failed' }
-    docker build -t "bliss-frontend:$v2Tag" -f Dockerfile .
-    if ($LASTEXITCODE -ne 0) { throw 'v2 frontend image build failed' }
-    $v1BackendId = (docker image inspect --format '{{.Id}}' "bliss-backend:$v1Tag").Trim()
-    $v2BackendId = (docker image inspect --format '{{.Id}}' "bliss-backend:$v2Tag").Trim()
-    $v1FrontendId = (docker image inspect --format '{{.Id}}' "bliss-frontend:$v1Tag").Trim()
-    $v2FrontendId = (docker image inspect --format '{{.Id}}' "bliss-frontend:$v2Tag").Trim()
-    if ($v1BackendId -eq $v2BackendId -or $v1FrontendId -eq $v2FrontendId) { throw 'Expected distinct v1 and v2 image IDs' }
-    $env:BLISS_BACKEND_IMAGE = "bliss-backend:$v2Tag"
-    $env:BLISS_FRONTEND_IMAGE = "bliss-frontend:$v2Tag"
+    docker build -t "bliss-app:$v2Tag" -f Dockerfile .
+    if ($LASTEXITCODE -ne 0) { throw 'v2 app image build failed' }
+    $v1AppId = (docker image inspect --format '{{.Id}}' "bliss-app:$v1Tag").Trim()
+    $v2AppId = (docker image inspect --format '{{.Id}}' "bliss-app:$v2Tag").Trim()
+    if ($v1AppId -eq $v2AppId) { throw 'Expected distinct v1 and v2 image IDs' }
+    $env:BLISS_APP_IMAGE = "bliss-app:$v2Tag"
 
-    StagingCompose up -d --wait --wait-timeout 120 migrate api frontend proxy
+    StagingCompose up -d --wait --wait-timeout 120 migrate app proxy
     if ((Status "$origin/api/health/ready") -ne 200) { throw 'Staging v2 API readiness failed' }
 
     $statusResp = Invoke-RestMethod -Uri "$origin/api/orders/$orderId/payment-status" -Headers @{ 'X-Guest-Token' = $created.guest_token } -TimeoutSec 10
     if ($statusResp.paymentStatus -ne 'PENDING') { throw "Expected in-flight PENDING order on v2, got $($statusResp.paymentStatus)" }
 
-    # 4. Compatible image rollback from v2 back to v1.
-    $env:BLISS_BACKEND_IMAGE = "bliss-backend:$v1Tag"
-    $env:BLISS_FRONTEND_IMAGE = "bliss-frontend:$v1Tag"
-    StagingCompose up -d --wait --wait-timeout 120 api frontend proxy
+    $env:BLISS_APP_IMAGE = "bliss-app:$v1Tag"
+    StagingCompose up -d --wait --wait-timeout 120 app proxy
     if ((Status "$origin/api/health/ready") -ne 200) { throw 'Staging rollback to v1 readiness failed' }
 
     $statusAfterRollback = Invoke-RestMethod -Uri "$origin/api/orders/$orderId/payment-status" -Headers @{ 'X-Guest-Token' = $created.guest_token } -TimeoutSec 10
@@ -146,7 +137,7 @@ UPDATE public.catalog_product SET stock=5, opened=true WHERE id='p1';
 } catch {
     if ($env:COMPOSE_PROJECT_NAME -eq $project) {
         $ErrorActionPreference = 'Continue'
-        docker compose -f compose.staging.yaml logs --tail=30 db migrate api frontend proxy
+        docker compose -f compose.staging.yaml logs --tail=30 db migrate app proxy
     }
     throw
 } finally {
@@ -154,7 +145,7 @@ UPDATE public.catalog_product SET stock=5, opened=true WHERE id='p1';
     if ($env:COMPOSE_PROJECT_NAME -eq $project) {
         docker compose -f compose.staging.yaml down --volumes --remove-orphans *> $null
     }
-    foreach ($img in @("bliss-backend:$v1Tag", "bliss-frontend:$v1Tag", "bliss-postgres:$v1Tag", "bliss-backend:$v2Tag", "bliss-frontend:$v2Tag")) {
+    foreach ($img in @("bliss-app:$v1Tag", "bliss-postgres:$v1Tag", "bliss-app:$v2Tag")) {
         docker image rm -f $img 2>$null | Out-Null
     }
     if (Test-Path -LiteralPath $v1Worktree) { git worktree remove --force $v1Worktree *> $null }

@@ -100,7 +100,10 @@ func (s *Store) FetchPending(ctx context.Context, batchSize int, destination str
 		WITH batch AS (
 			SELECT id
 			FROM public.outbox_event
-			WHERE destination = $1 AND (status = 'pending' OR (status = 'publishing' AND updated_at < now() - INTERVAL '1 minute'))
+			WHERE destination = $1 AND (
+				(status = 'pending' AND (retry_count = 0 OR updated_at <= now() - make_interval(secs => LEAST(30::double precision, POWER(2::double precision, GREATEST(0, LEAST(retry_count, 5)))))))
+				OR (status = 'publishing' AND updated_at < now() - INTERVAL '1 minute')
+			)
 			ORDER BY created_at ASC
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
@@ -198,15 +201,12 @@ func (s *Store) MarkFailed(ctx context.Context, id string, reason string, maxRet
 	if s.Pool == nil {
 		return errors.New("outbox: database pool not initialized")
 	}
-	if maxRetries <= 0 {
-		maxRetries = DefaultMaxRetries
-	}
 
 	_, err := s.Pool.Exec(ctx, `
 		UPDATE public.outbox_event
 		SET retry_count = retry_count + 1,
 		    error_message = $1,
-		    status = CASE WHEN retry_count + 1 >= $2 THEN 'failed' ELSE 'pending' END,
+		    status = CASE WHEN $2 > 0 AND retry_count + 1 >= $2 THEN 'failed' ELSE 'pending' END,
 		    updated_at = now()
 		WHERE id = $3
 	`, reason, maxRetries, id)

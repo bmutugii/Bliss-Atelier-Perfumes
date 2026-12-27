@@ -20,7 +20,6 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/orders"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/provider"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/reconciliation"
-	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/rediscache"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
 
@@ -125,7 +124,6 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	var secConfig SecurityConfig
 	var paymentProv provider.PaymentProvider
 	var ncbaConfig provider.NCBAConfig
-	var redisClient *rediscache.Client
 	var catalogCache CatalogCacheProvider
 	var authService *auth.Service
 	var operationsStore OperationsService
@@ -146,8 +144,6 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 			paymentProv = v
 		case provider.NCBAConfig:
 			ncbaConfig = v
-		case *rediscache.Client:
-			redisClient = v
 		case CatalogCacheProvider:
 			catalogCache = v
 		case *auth.Service:
@@ -161,21 +157,10 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 		}
 	}
 
-	if redisClient != nil && catalogCache == nil {
-		catalogCache = rediscache.NewCatalogCache(redisClient, "", 5*time.Minute)
-	}
-
 	orderLimiter := newMemoryLimiter(time.Minute, 10)
 	paymentRetryLimiter := newMemoryLimiter(time.Minute, 5)
 	orderLookupLimiter := newMemoryLimiter(time.Minute, 30)
 	managerLimiter := newMemoryLimiter(time.Minute, 20)
-
-	if redisClient != nil {
-		orderLimiter = rediscache.NewRateLimiter(redisClient, "order:create:", time.Minute, 10)
-		paymentRetryLimiter = rediscache.NewRateLimiter(redisClient, "order:retry:", time.Minute, 5)
-		orderLookupLimiter = rediscache.NewRateLimiter(redisClient, "order:lookup:", time.Minute, 30)
-		managerLimiter = rediscache.NewRateLimiter(redisClient, "manager:action:", time.Minute, 20)
-	}
 
 	proxyChecker := NewTrustedProxyChecker(secConfig.TrustedProxies)
 	extractManager := func(r *http.Request, w ...http.ResponseWriter) string {
@@ -1110,6 +1095,59 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 		mux.HandleFunc("GET /orders/{id}/attempts", handleGetAttempts)
 		mux.HandleFunc("GET /api/orders/{id}/attempts", handleGetAttempts)
 
+		handleCustomerOrders := func(w http.ResponseWriter, r *http.Request) {
+			if a.draining.Load() {
+				respond(w, 503, map[string]string{"error": "service draining"})
+				return
+			}
+			user, _, err := AuthenticateRequest(r.Context(), r, authService, proxyChecker)
+			if err != nil || user == nil {
+				respond(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
+				return
+			}
+			lister, ok := orderStore.(interface {
+				ListCustomerOrders(context.Context, string, int) ([]orders.Order, error)
+			})
+			if !ok {
+				respond(w, http.StatusOK, map[string]any{"orders": []PublicOrder{}})
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			list, err := lister.ListCustomerOrders(ctx, user.ID, 50)
+			if err != nil {
+				respond(w, http.StatusInternalServerError, map[string]string{"error": "failed to load orders"})
+				return
+			}
+			pubOrders := make([]PublicOrder, 0, len(list))
+			for _, ord := range list {
+				items := make([]PublicOrderItem, 0, len(ord.Items))
+				for _, it := range ord.Items {
+					items = append(items, PublicOrderItem{
+						ProductID:    it.ProductID,
+						ProductName:  it.ProductName,
+						ProductSize:  it.ProductSize,
+						UnitPriceKes: it.UnitPriceKes,
+						Quantity:     it.Quantity,
+						SubtotalKes:  it.SubtotalKes,
+					})
+				}
+				pubOrders = append(pubOrders, PublicOrder{
+					ID:                ord.ID,
+					PaymentStatus:     ord.PaymentStatus,
+					FulfillmentStatus: ord.FulfillmentStatus,
+					PaymentMethod:     ord.PaymentMethod,
+					DeliveryOption:    ord.DeliveryOption,
+					TotalKes:          ord.TotalKes,
+					CreatedAt:         ord.CreatedAt,
+					Items:             items,
+				})
+			}
+			respond(w, http.StatusOK, map[string]any{"orders": pubOrders})
+		}
+		mux.HandleFunc("GET /account/orders", handleCustomerOrders)
+		mux.HandleFunc("GET /api/account/orders", handleCustomerOrders)
+
 		ncbaHandler, mpesaHandler := newPaymentCallbackHandlers(orderStore, ncbaConfig, secConfig.MpesaCallbackSecret, timeout)
 		mux.HandleFunc("POST /api/payments/ncba/ipn", ncbaHandler)
 		mux.HandleFunc("POST /payments/ncba/ipn", ncbaHandler)
@@ -1655,8 +1693,10 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]string{"status": "Bliss Atelier API running"})
 	})
-	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "alive"}) })
-	mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+	liveHandler := func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, map[string]string{"status": "alive"})
+	}
+	readyHandler := func(w http.ResponseWriter, r *http.Request) {
 		if a.draining.Load() {
 			respond(w, 503, map[string]string{"status": "draining"})
 			return
@@ -1670,7 +1710,11 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 			}
 		}
 		respond(w, 200, map[string]string{"status": "ready"})
-	})
+	}
+	mux.HandleFunc("GET /health/live", liveHandler)
+	mux.HandleFunc("GET /api/health/live", liveHandler)
+	mux.HandleFunc("GET /health/ready", readyHandler)
+	mux.HandleFunc("GET /api/health/ready", readyHandler)
 
 	innerHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -1694,6 +1738,14 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 		MaxHeaderBytes:    16 << 10,
 	}
 	return a
+}
+
+func (a *API) Handler() http.Handler {
+	return a.server.Handler
+}
+
+func (a *API) SetDraining(draining bool) {
+	a.draining.Store(draining)
 }
 
 // Serve drains in-flight requests and closes remaining connections at the deadline.

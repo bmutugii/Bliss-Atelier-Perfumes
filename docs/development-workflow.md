@@ -14,7 +14,7 @@ R05 update, 21 October 2026: the module, foundation commands and isolated Postgr
 6. Merge only after required CI and review. In a solo project, conduct an explicit self-review; use a second reviewer for payment/security work when available. Never claim a review occurred if it did not.
 7. Deploy to staging, verify, then promote using the deployment runbook. Close the issue only with acceptance evidence attached.
 
-Use small commits: `feat(payments): guard paid transitions (BAP-006)`. Main stays releasable. Avoid long-lived rewrite branches: a temporarily parallel Go implementation is described in backend-migration.md. Never run legacy and Go payment writers concurrently against real orders.
+Use small commits: `feat(payments): guard paid transitions (BAP-006)`. Main stays releasable. Avoid long-lived rewrite branches; the Go backend is the single writer for orders and payments.
 
 ## Target local setup and commands
 

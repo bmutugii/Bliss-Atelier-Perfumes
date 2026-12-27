@@ -38,26 +38,16 @@ jobs:
           echo "$RUNNER_TEMP/scanners" >> "$GITHUB_PATH"
       - name: Scan tracked history and Go dependencies
         run: bash scripts/ci/security.sh .local/ci-security
-      - name: Validate Kubernetes base manifests (static)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p .local/ci-security
-          kubectl kustomize infra/k8s/base > .local/ci-security/k8s-rendered.yaml
-          grep -q "kind: NetworkPolicy" .local/ci-security/k8s-rendered.yaml
-          grep -q "kind: HorizontalPodAutoscaler" .local/ci-security/k8s-rendered.yaml
-          grep -q "kind: Ingress" .local/ci-security/k8s-rendered.yaml
       - name: Validate contracts and prove a broken contract fails
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p .local/ci-security
           docker run --rm --mount "type=bind,source=$PWD,target=/source,readonly" node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 sh -ec '
-            mkdir -p /workspace/tools; cp -R /source/tools/ci /workspace/tools/ci; cp -R /source/api /workspace/api; cp -R /source/testdata /workspace/testdata; cp -R /source/legacy /workspace/legacy
+            mkdir -p /workspace/tools; cp -R /source/tools/ci /workspace/tools/ci; cp -R /source/api /workspace/api; cp -R /source/testdata /workspace/testdata
             cd /workspace/tools/ci; npm ci --ignore-scripts; npm audit --audit-level=high; npm run contracts
             node -e "const fs=require(\"fs\"); fs.writeFileSync(\"/tmp/broken.json\", JSON.stringify({openapi:\"3.0.3\"}));"
             if node contracts.mjs /tmp/broken.json > /tmp/negative-control.log 2>&1; then exit 1; fi
-            cd /workspace/legacy; npm ci --ignore-scripts --no-audit; npm test
           ' | tee .local/ci-security/contracts.log
       - name: Retain redacted check evidence
         if: always()

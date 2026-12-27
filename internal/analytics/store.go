@@ -44,9 +44,11 @@ func (s *Store) group() string {
 	return s.ConsumerGroup
 }
 
-// ApplyEvent decodes a versioned analytics envelope, deduplicates by (event_id, consumer_group),
-// applies the projection with aggregate-version ordering guards, and checkpoints the Kafka offset
-// atomically in a single PostgreSQL transaction.
+func (s *Store) Publish(ctx context.Context, _ string, _ string, body []byte) error {
+	_, err := s.ApplyEvent(ctx, DefaultTopic, 0, 0, body)
+	return err
+}
+
 func (s *Store) ApplyEvent(ctx context.Context, topic string, partition int32, offset int64, rawBody []byte) (bool, error) {
 	if s.Pool == nil {
 		return false, errors.New("analytics: database pool not initialized")

@@ -22,6 +22,6 @@ Pin a supported Go release and patches in toolchain/CI/Docker after checking off
 
 Keeping Express is cheaper short term; Go matches the owner's backend learning goal and offers a coherent toolchain and explicit concurrency control. A framework may reduce boilerplate but isn't required for this small API. Microservices would add distributed transactions and operational overhead before the local domain is reliable.
 
-Costs: rewrite/testing/migration work within a tight deadline, explicit SQL and DTO mapping, Go learning, and managing compatibility with existing data. Preserve proven business behavior through contracts, rather than translate every line blindly. See backend-migration.md for single-writer cutover and rollback.
+Costs: rewrite/testing/migration work within a tight deadline, explicit SQL and DTO mapping, Go learning, and managing compatibility with existing data. Preserve proven business behavior through contracts, rather than translate every line blindly. See [sql-migrations.md](../sql-migrations.md) for single-writer SQL baseline and rollback rules.
 
 Sources: [Go server module layout](https://go.dev/doc/modules/layout), [net/http](https://pkg.go.dev/net/http), [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool).
