@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/alerts"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/analytics"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/auth"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/catalog"
@@ -208,13 +209,27 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 	var ops httpapi.OperationsService
 	var exch httpapi.ExchangeService
 	var rep httpapi.ReportService
+	var alertsStore *alerts.Store
 	if pool != nil {
 		ops = &operations.Store{Pool: pool, Invalidator: catalogCache}
 		exch = &exchanges.Store{Pool: pool, Invalidator: catalogCache}
 		rep = &reports.Store{Pool: pool}
+		alertsStore = alerts.NewStore(pool)
 	}
 
-	apiServer := httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, apiCatalogCache, authService, ops, exch, rep)
+	var restockMailer alerts.Mailer
+	if m := alerts.NewSMTPMailer(alerts.SMTPConfig{
+		Host:          cfg.SMTPHost,
+		Port:          cfg.SMTPPort,
+		Username:      cfg.SMTPUsername,
+		Password:      cfg.SMTPPassword,
+		From:          cfg.SMTPFrom,
+		PublicSiteURL: cfg.PublicSiteURL,
+	}); m != nil {
+		restockMailer = m
+	}
+
+	apiServer := httpapi.New(cfg.Address, cfg.IOTimeout, ping, catalogStore, orderStore, deliveryStore, secConfig, ncbaConfig, paymentProv, apiCatalogCache, authService, ops, exch, rep, alertsStore)
 	seoOpts := web.SEOOptions{
 		PublicSiteURL:   cfg.PublicSiteURL,
 		IndexingEnabled: cfg.SEOIndexingEnabled,
@@ -246,7 +261,7 @@ func run(ctx context.Context, command string, args []string, get func(string) st
 		bgWg.Add(1)
 		go func() {
 			defer bgWg.Done()
-			runBackgroundLoops(bgCtx, pool, orderStore, deliveryStore, paymentProv, cfg.IOTimeout, logger)
+			runBackgroundLoops(bgCtx, pool, orderStore, deliveryStore, paymentProv, alertsStore, restockMailer, cfg.PublicSiteURL, cfg.IOTimeout, logger)
 		}()
 	}
 
@@ -297,7 +312,7 @@ func buildUnifiedHandler(apiHandler http.Handler, catalogStore httpapi.Catalog, 
 	})
 }
 
-func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, paymentProv provider.PaymentProvider, ioTimeout time.Duration, logger *slog.Logger) {
+func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, paymentProv provider.PaymentProvider, alertsStore *alerts.Store, mailer alerts.Mailer, publicSiteURL string, ioTimeout time.Duration, logger *slog.Logger) {
 	logger.Info("background_worker_started")
 	reconciler := reconciliation.New(orderStore, paymentProv, reconciliation.DefaultConfig(), logger)
 	reportStore := &reports.Store{Pool: pool}
@@ -307,7 +322,7 @@ func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore http
 	msgWg.Add(1)
 	go func() {
 		defer msgWg.Done()
-		runInProcessOutboxWorkers(ctx, pool, ioTimeout, logger)
+		runInProcessOutboxWorkers(ctx, pool, alertsStore, mailer, publicSiteURL, ioTimeout, logger)
 	}()
 
 	runPeriodicSweep(ctx, pool, orderStore, deliveryStore, reconciler, reportStore, logger)
@@ -447,10 +462,13 @@ func runAnalyticsBackfillWithRetry(ctx context.Context, backfiller interface {
 	}
 }
 
-func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, ioTimeout time.Duration, logger *slog.Logger) {
+func runInProcessOutboxWorkers(ctx context.Context, pool *pgxpool.Pool, alertsStore *alerts.Store, mailer alerts.Mailer, publicSiteURL string, ioTimeout time.Duration, logger *slog.Logger) {
 	outboxStore := outbox.NewStore(pool)
 	analyticsStore := analytics.NewStore(pool, analytics.DefaultConsumerGroup)
 	notifConsumer := worker.NewNotificationConsumer(pool, nil, logger)
+	if alertsStore != nil {
+		notifConsumer.SetRestockAlerts(alertsStore, mailer, publicSiteURL)
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(1)
