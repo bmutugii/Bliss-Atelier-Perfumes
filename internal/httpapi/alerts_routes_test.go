@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,6 +78,18 @@ func (s *stubAlertsService) Unsubscribe(_ context.Context, userID, productID str
 		}
 	}
 	return false, nil
+}
+
+func (s *stubAlertsService) VerifyUnsubscribeLink(_ context.Context, subscriptionID, token, secret string) (string, bool, error) {
+	for _, sub := range s.subs {
+		if sub.ID == subscriptionID {
+			if !alerts.VerifyUnsubscribeToken(secret, sub.ID, sub.ProductID, sub.Email, token) {
+				return "", false, alerts.ErrInvalidUnsubscribeToken
+			}
+			return "Oud Royale", sub.Status == "active", nil
+		}
+	}
+	return "", false, alerts.ErrInvalidUnsubscribeToken
 }
 
 func (s *stubAlertsService) UnsubscribeByToken(_ context.Context, subscriptionID, token, secret string) (bool, error) {
@@ -247,8 +261,43 @@ func TestAlertsRoutes_GuestAndAuthenticatedFlows(t *testing.T) {
 	_ = json.Unmarshal(recGuest2.Body.Bytes(), &guest2Resp)
 	recGuestGetUnsub := httptest.NewRecorder()
 	h.ServeHTTP(recGuestGetUnsub, httptest.NewRequest(http.MethodGet, "/api/alerts/restock/unsubscribe?id="+guest2Resp.Subscription.ID+"&token="+guest2Resp.UnsubscribeToken, nil))
-	if recGuestGetUnsub.Code != http.StatusOK {
-		t.Fatalf("expected 200 for guest GET unsubscribe link, got %d body=%s", recGuestGetUnsub.Code, recGuestGetUnsub.Body.String())
+	if recGuestGetUnsub.Code != http.StatusOK || !strings.Contains(recGuestGetUnsub.Body.String(), `<form method="POST" action="/api/alerts/restock/unsubscribe">`) {
+		t.Fatalf("expected 200 confirmation form on GET unsubscribe link, got %d body=%s", recGuestGetUnsub.Code, recGuestGetUnsub.Body.String())
+	}
+	if _, stillPresent := alertsSvc.subs["p1:guest2@example.com"]; !stillPresent {
+		t.Fatal("expected GET unsubscribe link not to cancel subscription")
+	}
+
+	formVals := url.Values{}
+	formVals.Set("subscription_id", guest2Resp.Subscription.ID)
+	formVals.Set("token", guest2Resp.UnsubscribeToken)
+	reqFormUnsub := httptest.NewRequest(http.MethodPost, "/api/alerts/restock/unsubscribe", strings.NewReader(formVals.Encode()))
+	reqFormUnsub.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recFormUnsub := httptest.NewRecorder()
+	h.ServeHTTP(recFormUnsub, reqFormUnsub)
+	if recFormUnsub.Code != http.StatusOK || !strings.Contains(recFormUnsub.Body.String(), "Restock alert cancelled") {
+		t.Fatalf("expected 200 HTML confirmation on form POST unsubscribe, got %d body=%s", recFormUnsub.Code, recFormUnsub.Body.String())
+	}
+	if _, stillPresent := alertsSvc.subs["p1:guest2@example.com"]; stillPresent {
+		t.Fatal("expected form POST unsubscribe to cancel subscription")
+	}
+
+	recGuest3 := httptest.NewRecorder()
+	h.ServeHTTP(recGuest3, httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1","email":"guest3@example.com"}`)))
+	var guest3Resp struct {
+		Subscription     alerts.Subscription `json:"subscription"`
+		UnsubscribeToken string              `json:"unsubscribe_token"`
+	}
+	_ = json.Unmarshal(recGuest3.Body.Bytes(), &guest3Resp)
+	reqOneClick := httptest.NewRequest(http.MethodPost, "/api/alerts/restock/unsubscribe?id="+guest3Resp.Subscription.ID+"&token="+guest3Resp.UnsubscribeToken, strings.NewReader("List-Unsubscribe=One-Click"))
+	reqOneClick.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recOneClick := httptest.NewRecorder()
+	h.ServeHTTP(recOneClick, reqOneClick)
+	if recOneClick.Code != http.StatusOK {
+		t.Fatalf("expected 200 for RFC 8058 one-click POST unsubscribe, got %d body=%s", recOneClick.Code, recOneClick.Body.String())
+	}
+	if _, stillPresent := alertsSvc.subs["p1:guest3@example.com"]; stillPresent {
+		t.Fatal("expected RFC 8058 one-click POST to cancel subscription")
 	}
 
 	recBad := httptest.NewRecorder()
