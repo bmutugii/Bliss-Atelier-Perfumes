@@ -11,6 +11,30 @@ const whatsappLink = document.getElementById("whatsappLink");
 // --------------------
 // RENDER CART
 // --------------------
+const GUEST_RESTOCK_TOKENS_KEY = "bliss_guest_restock_tokens";
+
+function loadGuestRestockTokens() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GUEST_RESTOCK_TOKENS_KEY) || "{}");
+    if (!raw || Array.isArray(raw) || typeof raw !== "object") return {};
+    return raw;
+  } catch {
+    return {};
+  }
+}
+
+function saveGuestRestockToken(productId, entry) {
+  try {
+    const map = loadGuestRestockTokens();
+    if (!entry) {
+      delete map[productId];
+    } else {
+      map[productId] = entry;
+    }
+    localStorage.setItem(GUEST_RESTOCK_TOKENS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
 function renderCart() {
   if (catalogState !== "ready") {
     if (cartItemsEl)
@@ -80,14 +104,29 @@ function renderCart() {
       if (!p) return "";
       const shop = typeof window !== "undefined" ? window.BlissShopper : null;
       const isSignedIn = Boolean(shop && shop.user);
+      const emailEnabled = Boolean(
+        typeof window !== "undefined" &&
+          window.BlissAlertCapabilities &&
+          window.BlissAlertCapabilities.emailEnabled,
+      );
+      const guestTokens = loadGuestRestockTokens();
+      const savedGuest = guestTokens[id];
       const restockNotice = !p.available
         ? isSignedIn
           ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — restock alert active for your account (<a href="/account#alerts" class="underline">manage</a>)</div>`
-          : `<form class="mt-2 flex flex-wrap items-center gap-2" data-restock-form="${escapeHTML(id)}">
-              <input type="email" required maxlength="254" placeholder="Email for restock alert" aria-label="Email for restock alert for ${escapeHTML(p.name)}" class="atelier-input rounded-[8px] px-2.5 py-1 text-xs bg-[#1c1813] border border-[#72634e] text-[#faf7f2] w-52"/>
-              <button type="submit" class="px-3 py-1 rounded-[8px] border border-[#c8a96e] text-xs text-[#e6cfa9] hover:bg-[#514534]">Notify me</button>
-              <span class="text-xs text-[#d9ac54]" data-restock-status role="status"></span>
-            </form>`
+          : !emailEnabled
+            ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — <a href="/api/auth/google?return_url=/cart" class="underline">sign in with Google</a> for restock alerts in your account</div>`
+            : savedGuest && savedGuest.subscriptionId && savedGuest.token
+              ? `<div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#d9ac54]" data-restock-saved="${escapeHTML(id)}">
+                  <span>Restock alert saved for ${escapeHTML(savedGuest.email || "your email")}</span>
+                  <button type="button" class="px-2.5 py-0.5 rounded-[8px] border border-[#72634e] text-[#e6cfa9] hover:bg-[#514534]" data-restock-cancel="${escapeHTML(id)}">Cancel alert</button>
+                  <span data-restock-cancel-status role="status"></span>
+                </div>`
+              : `<form class="mt-2 flex flex-wrap items-center gap-2" data-restock-form="${escapeHTML(id)}">
+                  <input type="email" required maxlength="254" placeholder="Email for restock alert" aria-label="Email for restock alert for ${escapeHTML(p.name)}" class="atelier-input rounded-[8px] px-2.5 py-1 text-xs bg-[#1c1813] border border-[#72634e] text-[#faf7f2] w-52"/>
+                  <button type="submit" class="px-3 py-1 rounded-[8px] border border-[#c8a96e] text-xs text-[#e6cfa9] hover:bg-[#514534]">Notify me</button>
+                  <span class="text-xs text-[#d9ac54]" data-restock-status role="status"></span>
+                </form>`
         : "";
       return `
       <div class="atelier-card rounded-[14px] p-4 flex items-center justify-between gap-3 border border-[#4b4032] bg-[#241f19]">
@@ -145,12 +184,52 @@ function renderCart() {
       if (!email || typeof subscribeRestockAlert !== "function") return;
       if (statusEl) statusEl.textContent = "Saving...";
       try {
-        await subscribeRestockAlert(id, email);
-        if (statusEl) statusEl.textContent = "Alert saved — we will notify you.";
+        const res = await subscribeRestockAlert(id, email);
+        if (res?.unsubscribe_token && res?.subscription?.id) {
+          saveGuestRestockToken(id, {
+            subscriptionId: res.subscription.id,
+            token: res.unsubscribe_token,
+            email: res.subscription.email || email,
+          });
+          renderCart();
+          return;
+        }
+        if (statusEl) {
+          statusEl.textContent =
+            res?.status === "already_subscribed"
+              ? "Alert already active for this email."
+              : "Alert saved — we will notify you.";
+        }
         if (input) input.value = "";
       } catch (err) {
         if (statusEl) {
           statusEl.textContent = err.message || "Could not save alert.";
+        }
+      }
+    });
+  });
+  document.querySelectorAll("[data-restock-cancel]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.restockCancel;
+      const saved = loadGuestRestockTokens()[id];
+      const statusEl = btn.parentElement?.querySelector(
+        "[data-restock-cancel-status]",
+      );
+      if (!saved?.subscriptionId || !saved?.token || typeof cancelGuestRestockAlert !== "function") {
+        saveGuestRestockToken(id, null);
+        renderCart();
+        return;
+      }
+      btn.disabled = true;
+      if (statusEl) statusEl.textContent = "Cancelling...";
+      try {
+        await cancelGuestRestockAlert(saved.subscriptionId, saved.token);
+        saveGuestRestockToken(id, null);
+        renderCart();
+      } catch (err) {
+        btn.disabled = false;
+        if (statusEl) {
+          statusEl.textContent = err.message || "Could not cancel alert.";
         }
       }
     });
@@ -199,3 +278,5 @@ renderCart();
 updateBackToTopVisibility();
 
 document.addEventListener("catalogUpdated", renderCart);
+document.addEventListener("alertsCapabilitiesLoaded", renderCart);
+window.addEventListener("bliss:identity", renderCart);
