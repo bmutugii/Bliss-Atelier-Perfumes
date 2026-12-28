@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/alerts"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 )
@@ -81,13 +83,23 @@ type HandlerFunc func(ctx context.Context, env events.Envelope) error
 
 // NotificationConsumer consumes messages from the broker, deduplicates using PostgreSQL,
 // and routes poison messages to the dead letter queue.
+type RestockAlertDispatcher interface {
+	IsProductAvailable(ctx context.Context, productID string) (bool, error)
+	DispatchSignedInRestock(ctx context.Context, productID, productName, productSlug string) ([]alerts.NotifiedSubscriber, error)
+	ListActiveGuestSubscribers(ctx context.Context, productID string) ([]alerts.NotifiedSubscriber, error)
+	MarkSubscriptionNotified(ctx context.Context, subscriptionID string) error
+}
+
 type NotificationConsumer struct {
-	pool     *pgxpool.Pool
-	inbox    InboxStore
-	consumer Consumer
-	handlers map[string]HandlerFunc
-	logger   *slog.Logger
-	mu       sync.RWMutex
+	pool          *pgxpool.Pool
+	inbox         InboxStore
+	consumer      Consumer
+	handlers      map[string]HandlerFunc
+	restockAlerts RestockAlertDispatcher
+	mailer        alerts.Mailer
+	publicSiteURL string
+	logger        *slog.Logger
+	mu            sync.RWMutex
 }
 
 func NewNotificationConsumer(pool *pgxpool.Pool, consumer Consumer, logger *slog.Logger) *NotificationConsumer {
@@ -116,8 +128,17 @@ func NewNotificationConsumerWithInbox(inbox InboxStore, consumer Consumer, logge
 	nc.RegisterHandler(events.TypeOrderCreated, nc.handleOrderCreated)
 	nc.RegisterHandler(events.TypeOrderPaid, nc.handleOrderPaid)
 	nc.RegisterHandler(events.TypePaymentAttempt, nc.handlePaymentAttempt)
+	nc.RegisterHandler(events.TypeCatalogProductRestocked, nc.handleProductRestocked)
 
 	return nc
+}
+
+func (c *NotificationConsumer) SetRestockAlerts(dispatcher RestockAlertDispatcher, mailer alerts.Mailer, publicSiteURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.restockAlerts = dispatcher
+	c.mailer = mailer
+	c.publicSiteURL = strings.TrimRight(strings.TrimSpace(publicSiteURL), "/")
 }
 
 // RegisterHandler binds an event type to a custom processing function.
@@ -626,6 +647,101 @@ func (c *NotificationConsumer) handlePaymentAttempt(ctx context.Context, env eve
 		"attempt_number", payload.AttemptNumber,
 		"status", payload.Status,
 		"amount_kes", payload.AmountKes,
+	)
+	return nil
+}
+
+func (c *NotificationConsumer) handleProductRestocked(ctx context.Context, env events.Envelope) error {
+	var payload events.CatalogProductRestockedPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		return fmt.Errorf("%w: %v", ErrPoisonPayload, err)
+	}
+	if strings.TrimSpace(payload.ProductID) == "" {
+		return fmt.Errorf("%w: missing productId", ErrPoisonPayload)
+	}
+
+	c.mu.RLock()
+	dispatcher := c.restockAlerts
+	mailer := c.mailer
+	siteURL := c.publicSiteURL
+	pool := c.pool
+	c.mu.RUnlock()
+
+	if dispatcher == nil && pool != nil {
+		dispatcher = alerts.NewStore(pool)
+	}
+	if dispatcher == nil {
+		c.logger.InfoContext(ctx, "notification_product_restocked", "product_id", payload.ProductID, "subscribers_notified", 0)
+		return nil
+	}
+
+	available, err := dispatcher.IsProductAvailable(ctx, payload.ProductID)
+	if err != nil {
+		return err
+	}
+	if !available {
+		c.logger.InfoContext(ctx, "notification_product_restocked_deferred", "product_id", payload.ProductID, "reason", "not_currently_available")
+		return nil
+	}
+
+	signedIn, err := dispatcher.DispatchSignedInRestock(ctx, payload.ProductID, payload.ProductName, payload.ProductSlug)
+	if err != nil {
+		return err
+	}
+
+	productURL := ""
+	if siteURL != "" && payload.ProductSlug != "" {
+		productURL = siteURL + "/products/" + payload.ProductSlug
+	}
+	emailsSent := 0
+	for _, sub := range signedIn {
+		if mailer == nil {
+			continue
+		}
+		if mailErr := mailer.SendRestockAlert(ctx, sub.Email, payload.ProductName, productURL); mailErr != nil {
+			c.logger.WarnContext(ctx, "restock_email_failed",
+				"product_id", payload.ProductID,
+				"subscription_id", sub.SubscriptionID,
+				"error", mailErr.Error(),
+			)
+			continue
+		}
+		emailsSent++
+	}
+
+	guestsNotified := 0
+	if mailer != nil {
+		guests, guestErr := dispatcher.ListActiveGuestSubscribers(ctx, payload.ProductID)
+		if guestErr != nil {
+			return guestErr
+		}
+		for _, sub := range guests {
+			if mailErr := mailer.SendRestockAlert(ctx, sub.Email, payload.ProductName, productURL); mailErr != nil {
+				c.logger.WarnContext(ctx, "restock_guest_email_failed",
+					"product_id", payload.ProductID,
+					"subscription_id", sub.SubscriptionID,
+					"error", mailErr.Error(),
+				)
+				continue
+			}
+			if markErr := dispatcher.MarkSubscriptionNotified(ctx, sub.SubscriptionID); markErr != nil {
+				c.logger.WarnContext(ctx, "restock_guest_mark_notified_failed",
+					"product_id", payload.ProductID,
+					"subscription_id", sub.SubscriptionID,
+					"error", markErr.Error(),
+				)
+				continue
+			}
+			emailsSent++
+			guestsNotified++
+		}
+	}
+
+	c.logger.InfoContext(ctx, "notification_product_restocked",
+		"product_id", payload.ProductID,
+		"product_name", payload.ProductName,
+		"subscribers_notified", len(signedIn)+guestsNotified,
+		"emails_sent", emailsSent,
 	)
 	return nil
 }

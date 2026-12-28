@@ -32,6 +32,9 @@ templ AccountPage() {
 				<button type="button" role="tab" class="account-tab" data-account-tab="preferences" aria-selected="false" aria-controls="panel-preferences">
 					Preferences
 				</button>
+				<button type="button" role="tab" class="account-tab" data-account-tab="alerts" aria-selected="false" aria-controls="panel-alerts">
+					Restock Alerts <span id="accountAlertsTabBadge" class="account-badge" hidden>0</span>
+				</button>
 			</div>
 			<section id="panel-profile" class="account-panel" role="tabpanel">
 				<div id="accountGuestCallout" class="account-callout">
@@ -178,6 +181,37 @@ templ AccountPage() {
 							<span id="preferencesStatus" class="account-status" role="status"></span>
 						</div>
 					</form>
+				</div>
+			</section>
+			<section id="panel-alerts" class="account-panel" role="tabpanel" hidden>
+				<div class="account-two-col">
+					<div class="account-card">
+						<div class="account-section-head">
+							<div>
+								<h2 class="account-card-title">Restock Notifications</h2>
+								<p class="account-card-meta">Updates when saved out-of-stock fragrances return.</p>
+							</div>
+							<button id="markAllAlertsReadBtn" type="button" class="account-secondary-btn" hidden>Mark all read</button>
+						</div>
+						<p id="accountAlertsStatus" class="account-status" role="status"></p>
+						<div id="accountNotificationsList" class="account-orders-list"></div>
+						<div id="accountNotificationsEmpty" class="account-empty" hidden>
+							<p>No restock notifications yet.</p>
+						</div>
+					</div>
+					<div class="account-card">
+						<div class="account-section-head">
+							<div>
+								<h2 class="account-card-title">Active Restock Alerts</h2>
+								<p class="account-card-meta">Fragrances you are currently watching for restock.</p>
+							</div>
+							<button id="refreshAlertsBtn" type="button" class="account-secondary-btn">Refresh</button>
+						</div>
+						<div id="accountSubscriptionsList" class="account-address-list"></div>
+						<div id="accountSubscriptionsEmpty" class="account-empty" hidden>
+							<p>You have no active restock subscriptions. Add any out-of-stock perfume to your cart to subscribe automatically.</p>
+						</div>
+					</div>
 				</div>
 			</section>
 		</div>

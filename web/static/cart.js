@@ -78,8 +78,16 @@ function renderCart() {
     .map(([id, qty]) => {
       const p = getProduct(id);
       if (!p) return "";
+      const shop = typeof window !== "undefined" ? window.BlissShopper : null;
+      const isSignedIn = Boolean(shop && shop.user);
       const restockNotice = !p.available
-        ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — you will be notified when restocked</div>`
+        ? isSignedIn
+          ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — restock alert active for your account (<a href="/account#alerts" class="underline">manage</a>)</div>`
+          : `<form class="mt-2 flex flex-wrap items-center gap-2" data-restock-form="${escapeHTML(id)}">
+              <input type="email" required maxlength="254" placeholder="Email for restock alert" aria-label="Email for restock alert for ${escapeHTML(p.name)}" class="atelier-input rounded-[8px] px-2.5 py-1 text-xs bg-[#1c1813] border border-[#72634e] text-[#faf7f2] w-52"/>
+              <button type="submit" class="px-3 py-1 rounded-[8px] border border-[#c8a96e] text-xs text-[#e6cfa9] hover:bg-[#514534]">Notify me</button>
+              <span class="text-xs text-[#d9ac54]" data-restock-status role="status"></span>
+            </form>`
         : "";
       return `
       <div class="atelier-card rounded-[14px] p-4 flex items-center justify-between gap-3 border border-[#4b4032] bg-[#241f19]">
@@ -127,6 +135,26 @@ function renderCart() {
         setQty(inp.dataset.qty, Number(inp.value || 1)),
       ),
     );
+  document.querySelectorAll("[data-restock-form]").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const id = form.dataset.restockForm;
+      const input = form.querySelector('input[type="email"]');
+      const statusEl = form.querySelector("[data-restock-status]");
+      const email = input?.value?.trim() || "";
+      if (!email || typeof subscribeRestockAlert !== "function") return;
+      if (statusEl) statusEl.textContent = "Saving...";
+      try {
+        await subscribeRestockAlert(id, email);
+        if (statusEl) statusEl.textContent = "Alert saved — we will notify you.";
+        if (input) input.value = "";
+      } catch (err) {
+        if (statusEl) {
+          statusEl.textContent = err.message || "Could not save alert.";
+        }
+      }
+    });
+  });
 }
 
 // --------------------

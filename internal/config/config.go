@@ -42,6 +42,12 @@ type Config struct {
 	GoogleRedirectURL   string
 	BootstrapOwnerEmail string
 	LocalDev            bool
+
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword string
+	SMTPFrom     string
 }
 
 func Load(get func(string) string) (Config, error) {
@@ -239,6 +245,34 @@ func Load(get func(string) string) (Config, error) {
 	if c.BootstrapOwnerEmail == "" {
 		c.BootstrapOwnerEmail = strings.TrimSpace(get("BLISS_BOOTSTRAP_OWNER_EMAIL"))
 	}
+
+	c.SMTPHost = strings.TrimSpace(get("GO_SMTP_HOST"))
+	c.SMTPPort = 587
+	if v := strings.TrimSpace(get("GO_SMTP_PORT")); v != "" {
+		p, e := strconv.Atoi(v)
+		if e != nil || p < 1 || p > 65535 {
+			return Config{}, errors.New("GO_SMTP_PORT must be between 1 and 65535")
+		}
+		c.SMTPPort = p
+	}
+	c.SMTPUsername = strings.TrimSpace(get("GO_SMTP_USERNAME"))
+	c.SMTPPassword = strings.TrimSpace(get("GO_SMTP_PASSWORD"))
+	if path := get("GO_SMTP_PASSWORD_FILE"); path != "" {
+		if c.SMTPPassword != "" {
+			return Config{}, errors.New("set only one of GO_SMTP_PASSWORD and GO_SMTP_PASSWORD_FILE")
+		}
+		file, e := os.Open(path)
+		if e != nil {
+			return Config{}, errors.New("GO_SMTP_PASSWORD_FILE could not be read")
+		}
+		data, e := io.ReadAll(io.LimitReader(file, 8193))
+		_ = file.Close()
+		if e != nil || len(data) > 8192 {
+			return Config{}, errors.New("GO_SMTP_PASSWORD_FILE could not be read")
+		}
+		c.SMTPPassword = strings.TrimSpace(string(data))
+	}
+	c.SMTPFrom = strings.TrimSpace(get("GO_SMTP_FROM"))
 
 	if c.DatabaseURL != "" {
 		u, e := url.Parse(c.DatabaseURL)

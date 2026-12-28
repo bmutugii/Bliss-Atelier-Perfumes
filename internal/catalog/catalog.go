@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/events"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/outbox"
+	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/telemetry"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -217,7 +220,6 @@ func (s *Store) Apply(ctx context.Context, b Batch) (replayed bool, err error) {
 		if balance < 0 || balance > 1000000 {
 			return false, errors.New("insufficient stock or balance limit exceeded")
 		}
-		// If stock is reduced by sales, reconciliations or negative adjustments, protect active checkout holds
 		if b.Kind == "local_sale" || b.Kind == "reconcile" || (b.Kind == "adjustment" && delta < 0) {
 			var hasTable bool
 			if err := tx.QueryRow(ctx, `SELECT to_regclass('public.stock_reservation') IS NOT NULL`).Scan(&hasTable); err != nil {
@@ -245,8 +247,6 @@ func (s *Store) Apply(ctx context.Context, b Batch) (replayed bool, err error) {
 			return false, errors.New("stock ledger write failed")
 		}
 	}
-	// Imports and corrections invalidate availability; verified local sales deduct
-	// immediately without extending the approved reconciliation deadline.
 	if _, err = tx.Exec(ctx, `UPDATE public.stock_control SET reconciled_until=NULL WHERE $1 <> 'local_sale'`, b.Kind); err != nil {
 		return false, errors.New("stock approval update failed")
 	}
@@ -291,6 +291,63 @@ func (s *Store) Approve(ctx context.Context, actor, evidence string, until time.
 	// First approval permits opening import but cannot expose unopened products.
 	if _, err = tx.Exec(ctx, `UPDATE public.stock_control SET authority='replacement',approved_by=$1,evidence=$2,reconciled_until=$3`, actor, evidence, until); err != nil {
 		return errors.New("stock approval failed")
+	}
+	var canEnqueueAlerts bool
+	if tx.QueryRow(ctx, `
+		SELECT to_regclass('public.restock_subscription') IS NOT NULL
+		   AND to_regclass('public.outbox_event') IS NOT NULL
+		   AND has_table_privilege('public.restock_subscription', 'SELECT')
+		   AND has_table_privilege('public.outbox_event', 'INSERT')
+	`).Scan(&canEnqueueAlerts) == nil && canEnqueueAlerts {
+		rows, qErr := tx.Query(ctx, `
+			SELECT p.id, p.name, p.slug, p.stock
+			FROM public.catalog_product p
+			WHERE p.opened = true AND p.stock > 0
+			  AND EXISTS (
+				SELECT 1 FROM public.restock_subscription rs
+				WHERE rs.product_id = p.id AND rs.status = 'active'
+			  )
+		`)
+		if qErr != nil {
+			return errors.New("restock notification query failed")
+		}
+		type pendingAlert struct {
+			id    string
+			name  string
+			slug  string
+			stock int
+		}
+		var pending []pendingAlert
+		for rows.Next() {
+			var p pendingAlert
+			if scanErr := rows.Scan(&p.id, &p.name, &p.slug, &p.stock); scanErr != nil {
+				rows.Close()
+				return errors.New("restock notification query failed")
+			}
+			pending = append(pending, p)
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			rows.Close()
+			return errors.New("restock notification query failed")
+		}
+		rows.Close()
+		ob := outbox.NewStore(s.Pool)
+		now := time.Now().UTC()
+		for _, p := range pending {
+			env, envErr := events.NewEvent(events.TypeCatalogProductRestocked, p.id, 1, telemetry.FromContext(ctx), events.CatalogProductRestockedPayload{
+				ProductID:   p.id,
+				ProductName: p.name,
+				ProductSlug: p.slug,
+				NewStock:    p.stock,
+				RestockedAt: now,
+			})
+			if envErr != nil {
+				return errors.New("restock notification enqueue failed")
+			}
+			if err := ob.Enqueue(ctx, tx, env, outbox.DefaultDestination); err != nil {
+				return errors.New("restock notification enqueue failed")
+			}
+		}
 	}
 	if tx.Commit(ctx) != nil {
 		return errors.New("stock approval commit uncertain")

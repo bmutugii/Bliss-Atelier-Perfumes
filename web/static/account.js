@@ -127,6 +127,7 @@ if (typeof document !== "undefined") {
       orders: $("panel-orders"),
       addresses: $("panel-addresses"),
       preferences: $("panel-preferences"),
+      alerts: $("panel-alerts"),
     };
 
     function activateTab(tabName) {
@@ -147,6 +148,10 @@ if (typeof document !== "undefined") {
         activateTab(btn.dataset.accountTab);
       });
     });
+
+    if (typeof window !== "undefined" && window.location.hash === "#alerts") {
+      activateTab("alerts");
+    }
 
     function currentScope() {
       return getAccountStorageScope(shop ? shop.user : null);
@@ -422,7 +427,188 @@ if (typeof document !== "undefined") {
       });
     }
 
+    async function renderAlerts() {
+      const notifListEl = $("accountNotificationsList");
+      const notifEmptyEl = $("accountNotificationsEmpty");
+      const subListEl = $("accountSubscriptionsList");
+      const subEmptyEl = $("accountSubscriptionsEmpty");
+      const statusEl = $("accountAlertsStatus");
+      const markAllBtn = $("markAllAlertsReadBtn");
+      const tabBadge = $("accountAlertsTabBadge");
+      if (!notifListEl || !subListEl) return;
+
+      const setBadges = (count) => {
+        const n = Number(count || 0);
+        if (tabBadge) {
+          tabBadge.textContent = String(n);
+          tabBadge.hidden = n <= 0;
+        }
+        document.querySelectorAll("[data-alerts-count]").forEach((el) => {
+          el.textContent = String(n);
+          el.hidden = n <= 0;
+        });
+      };
+
+      if (!shop || !shop.user) {
+        notifListEl.innerHTML = "";
+        subListEl.innerHTML = "";
+        if (notifEmptyEl) notifEmptyEl.hidden = false;
+        if (subEmptyEl) subEmptyEl.hidden = false;
+        if (markAllBtn) markAllBtn.hidden = true;
+        if (statusEl) {
+          statusEl.textContent =
+            "Sign in with Google to view your restock alerts and notifications.";
+        }
+        setBadges(0);
+        return;
+      }
+
+      if (statusEl) statusEl.textContent = "Loading restock alerts...";
+      try {
+        const data = await shop.request("/account/alerts");
+        const notifications = Array.isArray(data.notifications)
+          ? data.notifications
+          : [];
+        const subscriptions = Array.isArray(data.subscriptions)
+          ? data.subscriptions
+          : [];
+        const unread = Number(data.unread_count || 0);
+        if (statusEl) statusEl.textContent = "";
+        setBadges(unread);
+        if (markAllBtn) markAllBtn.hidden = unread <= 0;
+
+        if (notifications.length === 0) {
+          notifListEl.innerHTML = "";
+          if (notifEmptyEl) notifEmptyEl.hidden = false;
+        } else {
+          if (notifEmptyEl) notifEmptyEl.hidden = true;
+          notifListEl.innerHTML = notifications
+            .map((item) => {
+              const created = item.created_at
+                ? new Date(item.created_at).toLocaleDateString("en-KE", {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  })
+                : "";
+              const productLink = item.product_slug
+                ? `<a href="/products/${encodeURIComponent(item.product_slug)}" class="account-secondary-btn">View Fragrance</a>`
+                : "";
+              const unreadBadge = !item.read_at
+                ? '<span class="account-badge">New</span>'
+                : "";
+              const readBtn = !item.read_at
+                ? `<button type="button" class="account-secondary-btn" data-mark-alert-read="${escapeAccountHTML(item.id)}">Mark read</button>`
+                : "";
+              return `
+                <article class="account-order-card">
+                  <div class="account-order-head">
+                    <div>
+                      <strong>${escapeAccountHTML(item.title)}</strong>
+                      <p class="account-card-meta">${escapeAccountHTML(created)}</p>
+                    </div>
+                    ${unreadBadge}
+                  </div>
+                  <p>${escapeAccountHTML(item.message)}</p>
+                  <div class="account-order-foot">
+                    ${productLink}
+                    ${readBtn}
+                  </div>
+                </article>
+              `;
+            })
+            .join("");
+
+          notifListEl
+            .querySelectorAll("[data-mark-alert-read]")
+            .forEach((btn) => {
+              btn.addEventListener("click", async () => {
+                try {
+                  await shop.request(
+                    `/account/alerts/notifications/${encodeURIComponent(btn.dataset.markAlertRead)}/read`,
+                    { method: "POST", body: "{}" },
+                  );
+                  await renderAlerts();
+                } catch (err) {
+                  if (statusEl) {
+                    statusEl.textContent =
+                      err.message || "Could not mark notification as read.";
+                  }
+                }
+              });
+            });
+        }
+
+        if (subscriptions.length === 0) {
+          subListEl.innerHTML = "";
+          if (subEmptyEl) subEmptyEl.hidden = false;
+        } else {
+          if (subEmptyEl) subEmptyEl.hidden = true;
+          subListEl.innerHTML = subscriptions
+            .map((sub) => {
+              const availability = sub.available ? "In stock" : "Watching";
+              const productLink = sub.product_slug
+                ? `<a href="/products/${encodeURIComponent(sub.product_slug)}" class="account-secondary-btn">View</a>`
+                : "";
+              return `
+                <article class="account-address-card">
+                  <div class="account-address-head">
+                    <strong>${escapeAccountHTML(sub.product_name || sub.product_id)}</strong>
+                    <span class="account-badge">${availability}</span>
+                  </div>
+                  <p class="account-card-meta">Alert email: ${escapeAccountHTML(sub.email)}</p>
+                  <div class="account-address-actions">
+                    ${productLink}
+                    <button type="button" class="account-secondary-btn" data-remove-restock-sub="${escapeAccountHTML(sub.product_id)}">Remove</button>
+                  </div>
+                </article>
+              `;
+            })
+            .join("");
+
+          subListEl
+            .querySelectorAll("[data-remove-restock-sub]")
+            .forEach((btn) => {
+              btn.addEventListener("click", async () => {
+                try {
+                  await shop.request(
+                    `/account/alerts/subscriptions/${encodeURIComponent(btn.dataset.removeRestockSub)}`,
+                    { method: "DELETE" },
+                  );
+                  await renderAlerts();
+                } catch (err) {
+                  if (statusEl) {
+                    statusEl.textContent =
+                      err.message || "Could not remove subscription.";
+                  }
+                }
+              });
+            });
+        }
+      } catch (error) {
+        if (statusEl) {
+          statusEl.textContent = error.message || "Unable to load alerts.";
+        }
+      }
+    }
+
     $("refreshOrdersBtn")?.addEventListener("click", renderOrders);
+    $("refreshAlertsBtn")?.addEventListener("click", renderAlerts);
+    $("markAllAlertsReadBtn")?.addEventListener("click", async () => {
+      if (!shop || !shop.user) return;
+      try {
+        await shop.request("/account/alerts/notifications/read-all", {
+          method: "POST",
+          body: "{}",
+        });
+        await renderAlerts();
+      } catch (error) {
+        if ($("accountAlertsStatus")) {
+          $("accountAlertsStatus").textContent =
+            error.message || "Could not mark all notifications as read.";
+        }
+      }
+    });
     $("accountLogoutBtn")?.addEventListener("click", () => {
       $("shopperLogout")?.click();
     });
@@ -444,6 +630,7 @@ if (typeof document !== "undefined") {
       renderAddresses();
       renderPreferences();
       renderOrders();
+      renderAlerts();
     }
 
     if (shop && shop.ready) {
