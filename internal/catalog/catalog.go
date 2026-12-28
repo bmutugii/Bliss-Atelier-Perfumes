@@ -308,34 +308,44 @@ func (s *Store) Approve(ctx context.Context, actor, evidence string, until time.
 				WHERE rs.product_id = p.id AND rs.status = 'active'
 			  )
 		`)
-		if qErr == nil {
-			type pendingAlert struct {
-				id    string
-				name  string
-				slug  string
-				stock int
+		if qErr != nil {
+			return errors.New("restock notification query failed")
+		}
+		type pendingAlert struct {
+			id    string
+			name  string
+			slug  string
+			stock int
+		}
+		var pending []pendingAlert
+		for rows.Next() {
+			var p pendingAlert
+			if scanErr := rows.Scan(&p.id, &p.name, &p.slug, &p.stock); scanErr != nil {
+				rows.Close()
+				return errors.New("restock notification query failed")
 			}
-			var pending []pendingAlert
-			for rows.Next() {
-				var p pendingAlert
-				if rows.Scan(&p.id, &p.name, &p.slug, &p.stock) == nil {
-					pending = append(pending, p)
-				}
-			}
+			pending = append(pending, p)
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
 			rows.Close()
-			ob := outbox.NewStore(s.Pool)
-			now := time.Now().UTC()
-			for _, p := range pending {
-				env, envErr := events.NewEvent(events.TypeCatalogProductRestocked, p.id, 1, telemetry.FromContext(ctx), events.CatalogProductRestockedPayload{
-					ProductID:   p.id,
-					ProductName: p.name,
-					ProductSlug: p.slug,
-					NewStock:    p.stock,
-					RestockedAt: now,
-				})
-				if envErr == nil {
-					_ = ob.Enqueue(ctx, tx, env, outbox.DefaultDestination)
-				}
+			return errors.New("restock notification query failed")
+		}
+		rows.Close()
+		ob := outbox.NewStore(s.Pool)
+		now := time.Now().UTC()
+		for _, p := range pending {
+			env, envErr := events.NewEvent(events.TypeCatalogProductRestocked, p.id, 1, telemetry.FromContext(ctx), events.CatalogProductRestockedPayload{
+				ProductID:   p.id,
+				ProductName: p.name,
+				ProductSlug: p.slug,
+				NewStock:    p.stock,
+				RestockedAt: now,
+			})
+			if envErr != nil {
+				return errors.New("restock notification enqueue failed")
+			}
+			if err := ob.Enqueue(ctx, tx, env, outbox.DefaultDestination); err != nil {
+				return errors.New("restock notification enqueue failed")
 			}
 		}
 	}
