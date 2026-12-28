@@ -134,31 +134,54 @@ func (s *Store) Subscribe(ctx context.Context, productID, userID, rawEmail strin
 
 	var existing Subscription
 	var existingUserID *string
-	err = tx.QueryRow(ctx, `
-		SELECT id, product_id, user_id, email, status, created_at, notified_at
-		FROM public.restock_subscription
-		WHERE product_id = $1
-		  AND status = 'active'
-		  AND (lower(email) = $2 OR ($3 <> '' AND user_id = $3))
-		LIMIT 1
-		FOR UPDATE
-	`, productID, email, userID).Scan(
-		&existing.ID,
-		&existing.ProductID,
-		&existingUserID,
-		&existing.Email,
-		&existing.Status,
-		&existing.CreatedAt,
-		&existing.NotifiedAt,
-	)
+	if userID != "" {
+		err = tx.QueryRow(ctx, `
+			SELECT id, product_id, user_id, email, status, created_at, notified_at
+			FROM public.restock_subscription
+			WHERE product_id = $1
+			  AND status = 'active'
+			  AND (user_id = $3 OR (user_id IS NULL AND lower(email) = $2))
+			LIMIT 1
+			FOR UPDATE
+		`, productID, email, userID).Scan(
+			&existing.ID,
+			&existing.ProductID,
+			&existingUserID,
+			&existing.Email,
+			&existing.Status,
+			&existing.CreatedAt,
+			&existing.NotifiedAt,
+		)
+	} else {
+		err = tx.QueryRow(ctx, `
+			SELECT id, product_id, email, status, created_at, notified_at
+			FROM public.restock_subscription
+			WHERE product_id = $1
+			  AND status = 'active'
+			  AND lower(email) = $2
+			LIMIT 1
+			FOR UPDATE
+		`, productID, email).Scan(
+			&existing.ID,
+			&existing.ProductID,
+			&existing.Email,
+			&existing.Status,
+			&existing.CreatedAt,
+			&existing.NotifiedAt,
+		)
+	}
 	if err == nil {
-		if userID != "" && (existingUserID == nil || *existingUserID == "") {
-			if _, updErr := tx.Exec(ctx, `UPDATE public.restock_subscription SET user_id = $1 WHERE id = $2`, userID, existing.ID); updErr != nil {
-				return nil, false, fmt.Errorf("alerts: link user subscription: %w", updErr)
+		if userID != "" {
+			if existingUserID == nil || *existingUserID == "" {
+				if _, updErr := tx.Exec(ctx, `UPDATE public.restock_subscription SET user_id = $1 WHERE id = $2`, userID, existing.ID); updErr != nil {
+					return nil, false, fmt.Errorf("alerts: link user subscription: %w", updErr)
+				}
+				existing.UserID = userID
+			} else {
+				existing.UserID = *existingUserID
 			}
-			existing.UserID = userID
-		} else if existingUserID != nil {
-			existing.UserID = *existingUserID
+		} else {
+			existing.UserID = ""
 		}
 		existing.ProductName = productName
 		existing.ProductSlug = productSlug
