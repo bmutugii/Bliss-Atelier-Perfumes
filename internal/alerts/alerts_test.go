@@ -67,6 +67,9 @@ func TestSMTPMailerHelpers(t *testing.T) {
 	if !strings.Contains(msg, "List-Unsubscribe: <https://bliss.example.com/api/alerts/restock/unsubscribe?id=sub_1&token=abc>") {
 		t.Fatalf("expected List-Unsubscribe header: %s", msg)
 	}
+	if !strings.Contains(msg, "List-Unsubscribe-Post: List-Unsubscribe=One-Click") {
+		t.Fatalf("expected List-Unsubscribe-Post header: %s", msg)
+	}
 	if !strings.Contains(msg, "Cancel restock alerts for this fragrance: https://bliss.example.com/api/alerts/restock/unsubscribe?id=sub_1&token=abc") {
 		t.Fatalf("expected unsubscribe link in body: %s", msg)
 	}
@@ -252,9 +255,20 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 		t.Fatalf("expected ErrInvalidUnsubscribeToken, got %v", err)
 	}
 	validToken := UnsubscribeToken(tokenSecret, cancelGuestSub.ID, cancelGuestSub.ProductID, cancelGuestSub.Email)
+	productName, activeBefore, err := store.VerifyUnsubscribeLink(ctx, cancelGuestSub.ID, validToken, tokenSecret)
+	if err != nil || !activeBefore || productName == "" {
+		t.Fatalf("expected VerifyUnsubscribeLink active=true, got name=%q active=%v err=%v", productName, activeBefore, err)
+	}
+	if _, _, err := store.VerifyUnsubscribeLink(ctx, cancelGuestSub.ID, "wrong-token", tokenSecret); !errors.Is(err, ErrInvalidUnsubscribeToken) {
+		t.Fatalf("expected VerifyUnsubscribeLink ErrInvalidUnsubscribeToken, got %v", err)
+	}
 	cancelled, err := store.UnsubscribeByToken(ctx, cancelGuestSub.ID, validToken, tokenSecret)
 	if err != nil || !cancelled {
 		t.Fatalf("expected guest UnsubscribeByToken=true, got %v err=%v", cancelled, err)
+	}
+	_, activeAfter, err := store.VerifyUnsubscribeLink(ctx, cancelGuestSub.ID, validToken, tokenSecret)
+	if err != nil || activeAfter {
+		t.Fatalf("expected VerifyUnsubscribeLink active=false after cancel, got active=%v err=%v", activeAfter, err)
 	}
 	cancelledAgain, err := store.UnsubscribeByToken(ctx, cancelGuestSub.ID, validToken, tokenSecret)
 	if err != nil || cancelledAgain {
@@ -268,16 +282,58 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE public.catalog_product SET stock=5, opened=true WHERE id='p3'`); err != nil {
 		t.Fatal(err)
 	}
-	slowMailer := &recordingSlowMailer{delay: 80 * time.Millisecond}
+
+	singleCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleCfg.MaxConns = 1
+	singlePool, err := pgxpool.NewWithConfig(ctx, singleCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer singlePool.Close()
+	singleStore := NewStore(singlePool)
+
+	failMailer := &recordingSlowMailer{failNext: true}
+	notifiedOnFail, sentOnFail, err := singleStore.ProcessProductRestock(ctx, failMailer, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
+	if err != nil || notifiedOnFail != 0 || sentOnFail != 0 {
+		t.Fatalf("expected failed SMTP send to release claim, got notified=%d sent=%d err=%v", notifiedOnFail, sentOnFail, err)
+	}
+	stillActive, err := singleStore.ListActiveGuestSubscribers(ctx, "p3")
+	if err != nil || len(stillActive) != 1 || stillActive[0].SubscriptionID != raceGuestSub.ID {
+		t.Fatalf("expected guest subscription released back to active after SMTP failure, got %+v err=%v", stillActive, err)
+	}
+
+	slowMailer := &recordingSlowMailer{
+		started: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	for i := 0; i < 2; i++ {
 		go func() {
 			defer wg.Done()
-			_, _, _ = store.ProcessProductRestock(ctx, slowMailer, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
+			_, _, _ = singleStore.ProcessProductRestock(ctx, slowMailer, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
 		}()
 	}
+
+	select {
+	case <-slowMailer.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for slow SMTP send to start")
+	}
+
+	pingCtx, pingCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	var one int
+	pingErr := singlePool.QueryRow(pingCtx, "SELECT 1").Scan(&one)
+	pingCancel()
+	close(slowMailer.release)
 	wg.Wait()
+
+	if pingErr != nil || one != 1 {
+		t.Fatalf("expected single-connection DB pool to remain available during slow SMTP send, got one=%d err=%v", one, pingErr)
+	}
 	if got := slowMailer.sendCount.Load(); got != 1 {
 		t.Fatalf("expected concurrent ProcessProductRestock to send exactly 1 guest email, got %d", got)
 	}
@@ -287,14 +343,24 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 }
 
 type recordingSlowMailer struct {
-	delay        time.Duration
+	failNext     bool
+	started      chan struct{}
+	release      chan struct{}
 	sendCount    atomic.Int32
 	mu           sync.Mutex
 	lastUnsubURL string
 }
 
 func (m *recordingSlowMailer) SendRestockAlert(_ context.Context, _, _, _, unsubscribeURL string) error {
-	time.Sleep(m.delay)
+	if m.failNext {
+		return errors.New("smtp transient failure")
+	}
+	if m.started != nil {
+		m.started <- struct{}{}
+	}
+	if m.release != nil {
+		<-m.release
+	}
 	m.sendCount.Add(1)
 	m.mu.Lock()
 	m.lastUnsubURL = unsubscribeURL
