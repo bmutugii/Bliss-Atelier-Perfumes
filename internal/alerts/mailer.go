@@ -85,6 +85,7 @@ func buildRestockMessage(from, to, productName, productURL, unsubscribeURL strin
 	msg.WriteString("Subject: " + subject + "\r\n")
 	if safeUnsub != "" {
 		msg.WriteString("List-Unsubscribe: <" + safeUnsub + ">\r\n")
+		msg.WriteString("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n")
 	}
 	msg.WriteString("MIME-Version: 1.0\r\n")
 	msg.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
