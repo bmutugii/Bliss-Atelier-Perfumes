@@ -189,12 +189,21 @@ func TestAlertsRoutes_GuestAndAuthenticatedFlows(t *testing.T) {
 	}
 
 	recAuthSub := httptest.NewRecorder()
-	reqAuthSub := httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1"}`))
+	reqAuthSub := httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1","email":"other@example.com"}`))
 	reqAuthSub.AddCookie(&http.Cookie{Name: "bliss_session", Value: rawToken})
 	reqAuthSub.Header.Set("X-CSRF-Token", csrfToken)
 	h.ServeHTTP(recAuthSub, reqAuthSub)
 	if recAuthSub.Code != http.StatusCreated {
 		t.Fatalf("expected 201 for authenticated subscribe using account email, got %d body=%s", recAuthSub.Code, recAuthSub.Body.String())
+	}
+	var authSubResp struct {
+		Subscription alerts.Subscription `json:"subscription"`
+	}
+	if err := json.Unmarshal(recAuthSub.Body.Bytes(), &authSubResp); err != nil {
+		t.Fatalf("decode auth subscribe response: %v", err)
+	}
+	if authSubResp.Subscription.Email != "customer@example.com" {
+		t.Fatalf("expected authenticated subscribe to ignore spoofed email and use account email, got %q", authSubResp.Subscription.Email)
 	}
 
 	recList := httptest.NewRecorder()
