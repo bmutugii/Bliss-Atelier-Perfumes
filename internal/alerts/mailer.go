@@ -13,7 +13,7 @@ import (
 )
 
 type Mailer interface {
-	SendRestockAlert(ctx context.Context, toEmail, productName, productURL string) error
+	SendRestockAlert(ctx context.Context, toEmail, productName, productURL, unsubscribeURL string) error
 }
 
 type SMTPConfig struct {
@@ -55,11 +55,12 @@ func sanitizeHeaderValue(value string) string {
 	return strings.TrimSpace(replacer.Replace(value))
 }
 
-func buildRestockMessage(from, to, productName, productURL string) []byte {
+func buildRestockMessage(from, to, productName, productURL, unsubscribeURL string) []byte {
 	safeFrom := sanitizeHeaderValue(from)
 	safeTo := sanitizeHeaderValue(to)
 	safeName := sanitizeHeaderValue(productName)
 	safeURL := sanitizeHeaderValue(productURL)
+	safeUnsub := sanitizeHeaderValue(unsubscribeURL)
 
 	subject := "Back in stock: " + safeName
 	var body strings.Builder
@@ -71,12 +72,20 @@ func buildRestockMessage(from, to, productName, productURL string) []byte {
 		body.WriteString(safeURL)
 		body.WriteString("\r\n")
 	}
+	if safeUnsub != "" {
+		body.WriteString("\r\nCancel restock alerts for this fragrance: ")
+		body.WriteString(safeUnsub)
+		body.WriteString("\r\n")
+	}
 	body.WriteString("\r\nWarm regards,\r\nBliss Atelier Perfumes\r\n")
 
 	var msg strings.Builder
 	msg.WriteString("From: " + safeFrom + "\r\n")
 	msg.WriteString("To: " + safeTo + "\r\n")
 	msg.WriteString("Subject: " + subject + "\r\n")
+	if safeUnsub != "" {
+		msg.WriteString("List-Unsubscribe: <" + safeUnsub + ">\r\n")
+	}
 	msg.WriteString("MIME-Version: 1.0\r\n")
 	msg.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
 	msg.WriteString("\r\n")
@@ -84,7 +93,7 @@ func buildRestockMessage(from, to, productName, productURL string) []byte {
 	return []byte(msg.String())
 }
 
-func (m *SMTPMailer) SendRestockAlert(ctx context.Context, toEmail, productName, productURL string) error {
+func (m *SMTPMailer) SendRestockAlert(ctx context.Context, toEmail, productName, productURL, unsubscribeURL string) error {
 	if m == nil || strings.TrimSpace(m.cfg.Host) == "" {
 		return errors.New("smtp mailer not configured")
 	}
@@ -169,7 +178,7 @@ func (m *SMTPMailer) SendRestockAlert(ctx context.Context, toEmail, productName,
 	if err != nil {
 		return fmt.Errorf("smtp data open failed: %w", err)
 	}
-	payload := buildRestockMessage(fromAddr, normalizedTo, productName, productURL)
+	payload := buildRestockMessage(fromAddr, normalizedTo, productName, productURL, unsubscribeURL)
 	if _, err := writer.Write(payload); err != nil {
 		_ = writer.Close()
 		return fmt.Errorf("smtp data write failed: %w", err)
