@@ -141,6 +141,11 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 		t.Fatalf("expected idempotent link to user: sub=%+v created=%v err=%v", linked, created2, err)
 	}
 
+	guestRepeat, guestRepeatCreated, err := store.Subscribe(ctx, "p1", "", "shopper@example.com")
+	if err != nil || guestRepeatCreated || guestRepeat.UserID != "" {
+		t.Fatalf("expected guest duplicate not to leak user_id: sub=%+v created=%v err=%v", guestRepeat, guestRepeatCreated, err)
+	}
+
 	if _, _, err := store.Subscribe(ctx, "does-not-exist", "usr-alert-1", "shopper@example.com"); !errors.Is(err, ErrProductNotFound) {
 		t.Fatalf("expected ErrProductNotFound, got %v", err)
 	}
