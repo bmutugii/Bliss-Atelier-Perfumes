@@ -83,9 +83,7 @@ func registerAlertsRoutes(
 						return
 					}
 					userID = user.ID
-					if email == "" {
-						email = strings.TrimSpace(user.Email)
-					}
+					email = strings.TrimSpace(user.Email)
 				}
 			}
 		}
