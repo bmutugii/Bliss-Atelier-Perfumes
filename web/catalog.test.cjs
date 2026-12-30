@@ -88,6 +88,7 @@ test("database prices load, failures preserve products while gating purchases, s
     setTimeout: () => {},
     setInterval: () => {},
     AbortSignal,
+    URLSearchParams,
     Event: class {
       constructor(t) {
         this.type = t;
@@ -201,6 +202,7 @@ test("SSR products preserved during API refresh failure while gating purchases a
     setTimeout: () => {},
     setInterval: () => {},
     AbortSignal,
+    URLSearchParams,
     Event: class {
       constructor(t) {
         this.type = t;
@@ -948,6 +950,7 @@ test("cart hides guest restock email form when email delivery is disabled and sh
     setTimeout: () => {},
     setInterval: () => {},
     AbortSignal,
+    URLSearchParams,
     Event: class {
       constructor(t) {
         this.type = t;
@@ -981,4 +984,58 @@ test("cart hides guest restock email form when email delivery is disabled and sh
   );
   assert.match(cartItemsEl.innerHTML, /data-restock-cancel="p2"/);
   assert.match(cartItemsEl.innerHTML, /guest@example\.com/);
+
+  const errCtx = vm.createContext({
+    document: createMockDOM([
+      {
+        id: "p2",
+        name: "Velvet Oud",
+        category: "Oriental",
+        gender: "Unisex",
+        size: "30 ml",
+        notes: "Oud, Rose",
+        description: "Rich oud",
+        priceKes: 2500,
+        available: false,
+        stock: 0,
+        images: ["img/velvet%20oud.jpeg"],
+      },
+    ]),
+    window: {
+      location: { href: "" },
+      addEventListener: () => {},
+      scrollTo: () => {},
+      scrollY: 0,
+      BlissShopper: {
+        user: { id: "usr_1", email: "shopper@example.com" },
+        request: async () => ({ subscriptions: [] }),
+      },
+    },
+    localStorage: {
+      getItem: (k) => (k === "cart" ? JSON.stringify({ p2: 1 }) : null),
+      setItem: () => {},
+      removeItem: () => {},
+    },
+    setTimeout: () => {},
+    setInterval: () => {},
+    AbortSignal,
+    URLSearchParams,
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    Date,
+    fetch: async () => ({ ok: false, status: 503 }),
+    console,
+  });
+  vm.runInContext(sharedCode, errCtx);
+  vm.runInContext(cartCode, errCtx);
+  await vm.runInContext("syncAccountAlertSubscriptions()", errCtx);
+  assert.match(errCtx.document.getElementById("cartItems").innerHTML, /data-account-restock-sub="p2"/);
+  assert.doesNotMatch(errCtx.document.getElementById("cartItems").innerHTML, /restock alert active/i);
+
+  errCtx.window.BlissShopper = null;
+  await vm.runInContext("loadAlertCapabilities()", errCtx);
+  assert.match(errCtx.document.getElementById("cartItems").innerHTML, /data-retry-alert-caps/);
 });
