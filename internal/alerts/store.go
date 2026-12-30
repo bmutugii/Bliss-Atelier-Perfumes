@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -62,7 +63,10 @@ type NotifiedSubscriber struct {
 	SubscriptionID string
 	UserID         string
 	Email          string
+	ClaimToken     string
 }
+
+const defaultEmailClaimTTL = 2 * time.Minute
 
 type Store struct {
 	Pool *pgxpool.Pool
@@ -215,13 +219,84 @@ func (s *Store) Subscribe(ctx context.Context, productID, userID, rawEmail strin
 		Email:       email,
 		Status:      "active",
 	}
+	if _, spErr := tx.Exec(ctx, `SAVEPOINT restock_insert`); spErr != nil {
+		return nil, false, fmt.Errorf("alerts: create savepoint: %w", spErr)
+	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO public.restock_subscription (id, product_id, user_id, email, status)
 		VALUES ($1, $2, $3, $4, 'active')
 		RETURNING created_at
 	`, sub.ID, sub.ProductID, nullableUser, sub.Email).Scan(&sub.CreatedAt)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if _, rbErr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT restock_insert`); rbErr != nil {
+				return nil, false, fmt.Errorf("alerts: rollback savepoint: %w", rbErr)
+			}
+			var dup Subscription
+			var dupUserID *string
+			if userID != "" {
+				err = tx.QueryRow(ctx, `
+					SELECT id, product_id, user_id, email, status, created_at, notified_at
+					FROM public.restock_subscription
+					WHERE product_id = $1
+					  AND status = 'active'
+					  AND (user_id = $3 OR (user_id IS NULL AND lower(email) = $2))
+					LIMIT 1
+					FOR UPDATE
+				`, productID, email, userID).Scan(
+					&dup.ID,
+					&dup.ProductID,
+					&dupUserID,
+					&dup.Email,
+					&dup.Status,
+					&dup.CreatedAt,
+					&dup.NotifiedAt,
+				)
+			} else {
+				err = tx.QueryRow(ctx, `
+					SELECT id, product_id, email, status, created_at, notified_at
+					FROM public.restock_subscription
+					WHERE product_id = $1
+					  AND status = 'active'
+					  AND lower(email) = $2
+					LIMIT 1
+					FOR UPDATE
+				`, productID, email).Scan(
+					&dup.ID,
+					&dup.ProductID,
+					&dup.Email,
+					&dup.Status,
+					&dup.CreatedAt,
+					&dup.NotifiedAt,
+				)
+			}
+			if err == nil {
+				if userID != "" {
+					if dupUserID == nil || *dupUserID == "" {
+						if _, updErr := tx.Exec(ctx, `UPDATE public.restock_subscription SET user_id = $1 WHERE id = $2`, userID, dup.ID); updErr != nil {
+							return nil, false, fmt.Errorf("alerts: link concurrent user subscription: %w", updErr)
+						}
+						dup.UserID = userID
+					} else {
+						dup.UserID = *dupUserID
+					}
+				} else {
+					dup.UserID = ""
+				}
+				dup.ProductName = productName
+				dup.ProductSlug = productSlug
+				dup.Available = false
+				if commitErr := tx.Commit(ctx); commitErr != nil {
+					return nil, false, fmt.Errorf("alerts: commit concurrent subscription: %w", commitErr)
+				}
+				return &dup, false, nil
+			}
+		}
 		return nil, false, fmt.Errorf("alerts: insert subscription: %w", err)
+	}
+	if _, relErr := tx.Exec(ctx, `RELEASE SAVEPOINT restock_insert`); relErr != nil {
+		return nil, false, fmt.Errorf("alerts: release savepoint: %w", relErr)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -241,7 +316,7 @@ func (s *Store) Unsubscribe(ctx context.Context, userID, productID string) (bool
 	}
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE public.restock_subscription
-		SET status = 'cancelled'
+		SET status = 'cancelled', claim_token = NULL, claimed_until = NULL
 		WHERE user_id = $1 AND product_id = $2 AND status = 'active'
 	`, userID, productID)
 	if err != nil {
@@ -434,7 +509,8 @@ func (s *Store) ListAvailableRestockProducts(ctx context.Context, includeGuests 
 			SELECT 1 FROM public.restock_subscription rs
 			WHERE rs.product_id = p.id
 			  AND rs.status = 'active'
-			  AND ($1::boolean OR rs.user_id IS NOT NULL)
+			  AND (rs.claimed_until IS NULL OR rs.claimed_until <= now())
+			  AND ($1::boolean OR (rs.user_id IS NOT NULL AND rs.notified_at IS NULL))
 		  )
 	`, includeGuests)
 	if err != nil {
@@ -456,6 +532,10 @@ func (s *Store) ListAvailableRestockProducts(ctx context.Context, includeGuests 
 }
 
 func (s *Store) DispatchSignedInRestock(ctx context.Context, productID, productName, productSlug string) ([]NotifiedSubscriber, error) {
+	return s.dispatchSignedInRestock(ctx, productID, productName, false)
+}
+
+func (s *Store) dispatchSignedInRestock(ctx context.Context, productID, productName string, keepActiveForEmail bool) ([]NotifiedSubscriber, error) {
 	if s == nil || s.Pool == nil {
 		return nil, ErrUnavailable
 	}
@@ -474,12 +554,22 @@ func (s *Store) DispatchSignedInRestock(ctx context.Context, productID, productN
 	}
 	defer rollback(tx)
 
-	rows, err := tx.Query(ctx, `
-		UPDATE public.restock_subscription
-		SET status = 'notified', notified_at = now()
-		WHERE product_id = $1 AND status = 'active' AND user_id IS NOT NULL
-		RETURNING id, user_id, email
-	`, productID)
+	var rows pgx.Rows
+	if keepActiveForEmail {
+		rows, err = tx.Query(ctx, `
+			UPDATE public.restock_subscription
+			SET notified_at = now()
+			WHERE product_id = $1 AND status = 'active' AND user_id IS NOT NULL AND notified_at IS NULL
+			RETURNING id, user_id, email
+		`, productID)
+	} else {
+		rows, err = tx.Query(ctx, `
+			UPDATE public.restock_subscription
+			SET status = 'notified', notified_at = now(), claim_token = NULL, claimed_until = NULL
+			WHERE product_id = $1 AND status = 'active' AND user_id IS NOT NULL
+			RETURNING id, user_id, email
+		`, productID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("alerts: update signed-in restock subscriptions: %w", err)
 	}
@@ -555,6 +645,46 @@ func (s *Store) ListActiveGuestSubscribers(ctx context.Context, productID string
 	return guests, nil
 }
 
+func (s *Store) ClaimEmailRestock(ctx context.Context, productID string, ttl time.Duration) ([]NotifiedSubscriber, error) {
+	if s == nil || s.Pool == nil {
+		return nil, ErrUnavailable
+	}
+	productID = strings.TrimSpace(productID)
+	if productID == "" {
+		return nil, ErrProductNotFound
+	}
+	if ttl <= 0 {
+		ttl = defaultEmailClaimTTL
+	}
+	token := randomID("clm_")
+	until := time.Now().UTC().Add(ttl)
+	rows, err := s.Pool.Query(ctx, `
+		UPDATE public.restock_subscription
+		SET claim_token = $2, claimed_until = $3
+		WHERE product_id = $1
+		  AND status = 'active'
+		  AND email_sent_at IS NULL
+		  AND (claimed_until IS NULL OR claimed_until <= now())
+		RETURNING id, coalesce(user_id, ''), email, claim_token
+	`, productID, token, until)
+	if err != nil {
+		return nil, fmt.Errorf("alerts: claim email subscribers: %w", err)
+	}
+	defer rows.Close()
+	var claimed []NotifiedSubscriber
+	for rows.Next() {
+		var sub NotifiedSubscriber
+		if err := rows.Scan(&sub.SubscriptionID, &sub.UserID, &sub.Email, &sub.ClaimToken); err != nil {
+			return nil, fmt.Errorf("alerts: scan claimed email subscriber: %w", err)
+		}
+		claimed = append(claimed, sub)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("alerts: iterate claimed email subscribers: %w", err)
+	}
+	return claimed, nil
+}
+
 func (s *Store) ClaimGuestRestock(ctx context.Context, productID string) ([]NotifiedSubscriber, error) {
 	if s == nil || s.Pool == nil {
 		return nil, ErrUnavailable
@@ -563,12 +693,18 @@ func (s *Store) ClaimGuestRestock(ctx context.Context, productID string) ([]Noti
 	if productID == "" {
 		return nil, ErrProductNotFound
 	}
+	token := randomID("clm_")
+	until := time.Now().UTC().Add(defaultEmailClaimTTL)
 	rows, err := s.Pool.Query(ctx, `
 		UPDATE public.restock_subscription
-		SET status = 'notified', notified_at = now()
-		WHERE product_id = $1 AND status = 'active' AND user_id IS NULL
-		RETURNING id, email
-	`, productID)
+		SET claim_token = $2, claimed_until = $3
+		WHERE product_id = $1
+		  AND status = 'active'
+		  AND user_id IS NULL
+		  AND email_sent_at IS NULL
+		  AND (claimed_until IS NULL OR claimed_until <= now())
+		RETURNING id, email, claim_token
+	`, productID, token, until)
 	if err != nil {
 		return nil, fmt.Errorf("alerts: claim guest subscribers: %w", err)
 	}
@@ -576,7 +712,7 @@ func (s *Store) ClaimGuestRestock(ctx context.Context, productID string) ([]Noti
 	var claimed []NotifiedSubscriber
 	for rows.Next() {
 		var sub NotifiedSubscriber
-		if err := rows.Scan(&sub.SubscriptionID, &sub.Email); err != nil {
+		if err := rows.Scan(&sub.SubscriptionID, &sub.Email, &sub.ClaimToken); err != nil {
 			return nil, fmt.Errorf("alerts: scan claimed guest subscriber: %w", err)
 		}
 		claimed = append(claimed, sub)
@@ -585,6 +721,48 @@ func (s *Store) ClaimGuestRestock(ctx context.Context, productID string) ([]Noti
 		return nil, fmt.Errorf("alerts: iterate claimed guest subscribers: %w", err)
 	}
 	return claimed, nil
+}
+
+func (s *Store) CompleteEmailClaim(ctx context.Context, subscriptionID, claimToken string) error {
+	if s == nil || s.Pool == nil {
+		return ErrUnavailable
+	}
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	claimToken = strings.TrimSpace(claimToken)
+	if subscriptionID == "" || claimToken == "" {
+		return nil
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		UPDATE public.restock_subscription
+		SET status = 'notified',
+			notified_at = coalesce(notified_at, now()),
+			email_sent_at = now(),
+			claim_token = NULL,
+			claimed_until = NULL
+		WHERE id = $1 AND claim_token = $2 AND status = 'active'
+	`, subscriptionID, claimToken); err != nil {
+		return fmt.Errorf("alerts: complete email claim: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ReleaseEmailClaim(ctx context.Context, subscriptionID, claimToken string) error {
+	if s == nil || s.Pool == nil {
+		return ErrUnavailable
+	}
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	claimToken = strings.TrimSpace(claimToken)
+	if subscriptionID == "" || claimToken == "" {
+		return nil
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		UPDATE public.restock_subscription
+		SET claim_token = NULL, claimed_until = NULL
+		WHERE id = $1 AND claim_token = $2 AND status = 'active'
+	`, subscriptionID, claimToken); err != nil {
+		return fmt.Errorf("alerts: release email claim: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) ReleaseGuestClaim(ctx context.Context, subscriptionID string) error {
@@ -596,18 +774,9 @@ func (s *Store) ReleaseGuestClaim(ctx context.Context, subscriptionID string) er
 		return nil
 	}
 	if _, err := s.Pool.Exec(ctx, `
-		UPDATE public.restock_subscription rs
-		SET status = 'active', notified_at = NULL
-		WHERE rs.id = $1
-		  AND rs.status = 'notified'
-		  AND rs.user_id IS NULL
-		  AND NOT EXISTS (
-			SELECT 1
-			FROM public.restock_subscription other
-			WHERE other.product_id = rs.product_id
-			  AND lower(other.email) = lower(rs.email)
-			  AND other.status = 'active'
-		  )
+		UPDATE public.restock_subscription
+		SET claim_token = NULL, claimed_until = NULL
+		WHERE id = $1 AND status = 'active' AND user_id IS NULL
 	`, subscriptionID); err != nil {
 		return fmt.Errorf("alerts: release guest claim: %w", err)
 	}
@@ -624,7 +793,11 @@ func (s *Store) MarkSubscriptionNotified(ctx context.Context, subscriptionID str
 	}
 	if _, err := s.Pool.Exec(ctx, `
 		UPDATE public.restock_subscription
-		SET status = 'notified', notified_at = now()
+		SET status = 'notified',
+			notified_at = coalesce(notified_at, now()),
+			email_sent_at = coalesce(email_sent_at, now()),
+			claim_token = NULL,
+			claimed_until = NULL
 		WHERE id = $1 AND status = 'active'
 	`, subscriptionID); err != nil {
 		return fmt.Errorf("alerts: mark subscription notified: %w", err)
@@ -735,7 +908,7 @@ func (s *Store) UnsubscribeByToken(ctx context.Context, subscriptionID, token, s
 	}
 	tag, err := s.Pool.Exec(ctx, `
 		UPDATE public.restock_subscription
-		SET status = 'cancelled'
+		SET status = 'cancelled', claim_token = NULL, claimed_until = NULL
 		WHERE id = $1 AND status = 'active'
 	`, subscriptionID)
 	if err != nil {
@@ -765,14 +938,14 @@ func (s *Store) ProcessProductRestock(ctx context.Context, mailer Mailer, public
 		return 0, 0, nil
 	}
 
-	signedIn, err := s.DispatchSignedInRestock(ctx, productID, productName, productSlug)
+	signedIn, err := s.dispatchSignedInRestock(ctx, productID, productName, mailer != nil)
 	if err != nil {
 		return 0, 0, err
 	}
 
-	var claimedGuests []NotifiedSubscriber
+	var claimedEmails []NotifiedSubscriber
 	if mailer != nil {
-		claimedGuests, err = s.ClaimGuestRestock(ctx, productID)
+		claimedEmails, err = s.ClaimEmailRestock(ctx, productID, defaultEmailClaimTTL)
 		if err != nil {
 			return len(signedIn), 0, err
 		}
@@ -785,27 +958,25 @@ func (s *Store) ProcessProductRestock(ctx context.Context, mailer Mailer, public
 	}
 
 	emailsSent := 0
-	for _, sub := range signedIn {
-		if mailer == nil {
-			continue
-		}
-		unsubURL := BuildUnsubscribeURL(siteURL, tokenSecret, sub.SubscriptionID, productID, sub.Email)
-		if mailErr := mailer.SendRestockAlert(ctx, sub.Email, productName, productURL, unsubURL); mailErr == nil {
-			emailsSent++
-		}
-	}
-
 	guestsNotified := 0
-	for _, sub := range claimedGuests {
+	for _, sub := range claimedEmails {
 		unsubURL := BuildUnsubscribeURL(siteURL, tokenSecret, sub.SubscriptionID, productID, sub.Email)
-		if mailErr := mailer.SendRestockAlert(ctx, sub.Email, productName, productURL, unsubURL); mailErr != nil {
-			releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = s.ReleaseGuestClaim(releaseCtx, sub.SubscriptionID)
-			cancel()
+		sendCtx, cancelSend := context.WithTimeout(ctx, 20*time.Second)
+		mailErr := mailer.SendRestockAlert(sendCtx, sub.Email, productName, productURL, unsubURL)
+		cancelSend()
+		if mailErr != nil {
+			releaseCtx, cancelRelease := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = s.ReleaseEmailClaim(releaseCtx, sub.SubscriptionID, sub.ClaimToken)
+			cancelRelease()
 			continue
 		}
+		completeCtx, cancelComplete := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = s.CompleteEmailClaim(completeCtx, sub.SubscriptionID, sub.ClaimToken)
+		cancelComplete()
 		emailsSent++
-		guestsNotified++
+		if sub.UserID == "" {
+			guestsNotified++
+		}
 	}
 
 	return len(signedIn) + guestsNotified, emailsSent, nil
