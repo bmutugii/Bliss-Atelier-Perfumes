@@ -154,10 +154,12 @@ func (m *SMTPMailer) SendRestockAlert(ctx context.Context, toEmail, productName,
 	defer func() { _ = client.Close() }()
 
 	if m.cfg.Port != 465 {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(&tls.Config{ServerName: m.cfg.Host, MinVersion: tls.VersionTLS12}); err != nil {
-				return fmt.Errorf("smtp starttls failed: %w", err)
-			}
+		ok, _ := client.Extension("STARTTLS")
+		if !ok {
+			return errors.New("smtp server does not advertise STARTTLS")
+		}
+		if err := client.StartTLS(&tls.Config{ServerName: m.cfg.Host, MinVersion: tls.VersionTLS12}); err != nil {
+			return fmt.Errorf("smtp starttls failed: %w", err)
 		}
 	}
 
@@ -187,5 +189,6 @@ func (m *SMTPMailer) SendRestockAlert(ctx context.Context, toEmail, productName,
 	if err := writer.Close(); err != nil {
 		return fmt.Errorf("smtp data close failed: %w", err)
 	}
-	return client.Quit()
+	_ = client.Quit()
+	return nil
 }
