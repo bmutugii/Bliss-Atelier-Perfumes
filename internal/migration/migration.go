@@ -36,7 +36,7 @@ type step struct {
 }
 
 func schemaFileForVersion(version int) string {
-	const latestSchemaVersion = 18
+	const latestSchemaVersion = 19
 	if version <= 1 {
 		return "schema.json"
 	}
@@ -75,6 +75,7 @@ func steps() []step {
 		{16, normalized(read("sql/0016_kafka_analytics_read_models.sql"))},
 		{17, normalized(read("sql/0017_counter_order.sql"))},
 		{18, normalized(read("sql/0018_restock_alerts.sql"))},
+		{19, normalized(read("sql/0019_restock_claim_tracking.sql"))},
 	}
 }
 
