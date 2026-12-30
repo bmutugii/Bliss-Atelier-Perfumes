@@ -7,13 +7,14 @@
 
 ## 1. Backup Scope & Schedule
 
-| Asset | Source | Off-Volume Target | Encryption & Integrity | Retention |
-|---|---|---|---|---|
-| PostgreSQL database | `pg_dump --format=custom --schema=public --snapshot=<id>` | `BLISS_BACKUP_DIR/backup-<UTC>/bundle.tar.gz.enc` | AES-256-CBC + PBKDF2 (`openssl`) + keyed HMAC-SHA256 & SHA-256 in `manifest.json` | Rolling 30 days |
-| Runtime configuration | `compose.staging.yaml`, `infra/docker/Caddyfile`, `docs/templates/opening-stock.json` | Bundled inside `bundle.tar.gz.enc` (excluding plaintext secret files) | AES-256-CBC + PBKDF2 + keyed HMAC-SHA256 | Rolling 30 days |
-| Catalog/media assets | `web/static` (and persistent media directory when configured) | Bundled inside `bundle.tar.gz.enc` | AES-256-CBC + PBKDF2 + keyed HMAC-SHA256 | Rolling 30 days |
+| Asset                 | Source                                                                                | Off-Volume Target                                                     | Encryption & Integrity                                                            | Retention       |
+| --------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------- |
+| PostgreSQL database   | `pg_dump --format=custom --schema=public --snapshot=<id>`                             | `BLISS_BACKUP_DIR/backup-<UTC>/bundle.tar.gz.enc`                     | AES-256-CBC + PBKDF2 (`openssl`) + keyed HMAC-SHA256 & SHA-256 in `manifest.json` | Rolling 30 days |
+| Runtime configuration | `compose.staging.yaml`, `infra/docker/Caddyfile`, `docs/templates/opening-stock.json` | Bundled inside `bundle.tar.gz.enc` (excluding plaintext secret files) | AES-256-CBC + PBKDF2 + keyed HMAC-SHA256                                          | Rolling 30 days |
+| Catalog/media assets  | `web/static` (and persistent media directory when configured)                         | Bundled inside `bundle.tar.gz.enc`                                    | AES-256-CBC + PBKDF2 + keyed HMAC-SHA256                                          | Rolling 30 days |
 
 **RPO / RTO Baseline (Single-Node Logical Backup):**
+
 - **Target RPO:** 24 hours (daily scheduled dump), paired with post-backup provider payment reconciliation for transactions settled after the last dump.
 - **Target RTO:** ≤ 30 minutes for isolated DB/config/asset restore, retention re-application, and post-backup reconciliation.
 
@@ -75,6 +76,7 @@ The script removes all unencrypted `.dump` and `.tar.gz` intermediates before ex
 > Never reopen customer/staff traffic on a restored database until **both** (a) R01 retention rules have been re-applied and (b) payments settled after the backup timestamp have been reconciled against provider evidence.
 
 1. **Verify integrity & restore into an isolated environment:**
+
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Restore-BlissRecovery.ps1 `
      -BackupDir <backup-dir> `
@@ -85,6 +87,7 @@ The script removes all unencrypted `.dump` and `.tar.gz` intermediates before ex
      -ArtifactsTargetDir <restored-config-and-assets-dir> `
      -ApplyRetention $true
    ```
+
    This verifies the keyed `hmac_sha256` and `encrypted_sha256` / `dump_sha256` against `manifest.json` before decryption, restores `config/` and `assets/` to `-ArtifactsTargetDir`, initializes the schema via `migrate`, restores `database.dump` (`--data-only --disable-triggers --exit-on-error`), executes `devstack apply-retention`, and verifies pre-backup counts and KES totals.
 
 2. **Reapply data-lifecycle retention (automatic in `worker` & `Restore-BlissRecovery.ps1`):**
@@ -96,8 +99,8 @@ The script removes all unencrypted `.dump` and `.tar.gz` intermediates before ex
 3. **Reconcile post-backup payments against provider evidence:**
    - Query NCBA / Daraja settlement statements or `QuerySTK` / `QueryReceipt` for the window `[manifest.snapshot_at_utc, restore_time_utc]`.
    - For orders created before backup (`PENDING` in restored DB) and settled after backup: settle via `POST /api/admin/payments/manual-settlement` (Owner-authenticated) or automated reconciler so `Order.paymentStatus = 'PAID'`, `MpesaTransaction` receipt, committed `stock_reservation`, and `payment_audit_ledger` are recorded without issuing duplicate STK prompts.
-   - For orders both created and paid *after* the backup (missing from the restored snapshot): record an incident, reconstruct the order/settlement from provider evidence, and notify the customer/operations owner.
-   - For orders created *after* the backup that have no settled payment (including before an incompatible-migration rollback): preserve/export the pre-restore `Order`, `order_item`, `delivery_quote`, and `payment_attempt` records from the outgoing database before decommissioning it, verify no late provider settlement arrived, and coordinate with the operations owner to notify affected customers and handle any follow-up order recreation or closure before reopening traffic.
+   - For orders both created and paid _after_ the backup (missing from the restored snapshot): record an incident, reconstruct the order/settlement from provider evidence, and notify the customer/operations owner.
+   - For orders created _after_ the backup that have no settled payment (including before an incompatible-migration rollback): preserve/export the pre-restore `Order`, `order_item`, `delivery_quote`, and `payment_attempt` records from the outgoing database before decommissioning it, verify no late provider settlement arrived, and coordinate with the operations owner to notify affected customers and handle any follow-up order recreation or closure before reopening traffic.
 
 ---
 

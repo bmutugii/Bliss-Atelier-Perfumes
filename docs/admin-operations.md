@@ -85,13 +85,13 @@ on a per-employee basis:
 
 All URLs below have the `/api` prefix when accessed through the storefront.
 
-| Screen         | Reads                                                                                        | Mutations                                                                                |
-| -------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Orders         | `GET /operations/orders`, `GET /orders/:id`                                                  | `POST /orders/:id/assign`, `POST /orders/:id/fulfill`, `POST /orders/:id/delivery-quote` |
+| Screen         | Reads                                                                                        | Mutations                                                                                             |
+| -------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Orders         | `GET /operations/orders`, `GET /orders/:id`                                                  | `POST /orders/:id/assign`, `POST /orders/:id/fulfill`, `POST /orders/:id/delivery-quote`              |
 | Inventory      | `GET /operations/inventory`                                                                  | `POST /catalog/invalidate`, `POST /operations/inventory/restock`, `POST /operations/inventory/adjust` |
-| Payments       | `GET /admin/payments/exceptions`, `.../exceptions/:id`, `.../unresolved`, `.../audit-ledger` | `POST .../exceptions/:id/resolve`, `.../manual-settlement`, `.../reconcile`              |
-| Users          | `GET /admin/users`                                                                           | `POST /admin/users/:id/role`, `.../:id/status`, `.../:id/permissions`                    |
-| Security audit | `GET /admin/audit-logs`                                                                      | None                                                                                     |
+| Payments       | `GET /admin/payments/exceptions`, `.../exceptions/:id`, `.../unresolved`, `.../audit-ledger` | `POST .../exceptions/:id/resolve`, `.../manual-settlement`, `.../reconcile`                           |
+| Users          | `GET /admin/users`                                                                           | `POST /admin/users/:id/role`, `.../:id/status`, `.../:id/permissions`                                 |
+| Security audit | `GET /admin/audit-logs`                                                                      | None                                                                                                  |
 
 Lists use `limit` and `offset`; the UI requests 25 records, the API defaults to
 50 and caps requests at 100. Queries use stable ordering. The inventory response

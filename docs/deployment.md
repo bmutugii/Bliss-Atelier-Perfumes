@@ -17,7 +17,6 @@ Required config categories: application mode/listen address, DB URL/pool limits,
 - Rollback: disable indexing and redeploy the frontend. No database migration is required for R24.
 - Search Console verification belongs to R32.
 
-
 ## Release procedure
 
 1. Select tested commit/digests from CI; record test evidence, migrations, rollback compatibility, owner and release window.

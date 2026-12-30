@@ -19,13 +19,13 @@ With GNU Make, use `make setup build up`; other targets are `down`, `logs`, `tes
 
 ## Images and boundaries
 
-| Service/artifact | Contract                                                                                                                                                                                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Service/artifact | Contract                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | App Dockerfile   | Digest-pinned Go builder, Templ generation, module verification, static trimmed binaries (`app`, `migrate`, `devstack`, `fakeprovider`, `stock`); scratch runtime with CA bundle, UID/GID 10001. |
-| PostgreSQL       | Derived from digest-pinned PostgreSQL 17 Alpine with unused `gosu` removed; native UID/GID 70, persistent named volume, no host DB port. Root startup is not supported by this local image. |
-| Migration job    | Empty/current local database only; verifies/runs baseline, installs runtime grants and a restricted readiness function; exits before `app` starts. Legacy adoption is deliberately rejected. |
-| Unified app      | Single `bliss_runtime` DSN, opt-in schema readiness, Templ SSR + `/api/` + in-process background workers + built-in `probe`; only published port is loopback `127.0.0.1:8080`.             |
-| Fake provider    | Private, bounded deterministic fixture on 8090, no live credentials or external calls.                                                                                                      |
+| PostgreSQL       | Derived from digest-pinned PostgreSQL 17 Alpine with unused `gosu` removed; native UID/GID 70, persistent named volume, no host DB port. Root startup is not supported by this local image.      |
+| Migration job    | Empty/current local database only; verifies/runs baseline, installs runtime grants and a restricted readiness function; exits before `app` starts. Legacy adoption is deliberately rejected.     |
+| Unified app      | Single `bliss_runtime` DSN, opt-in schema readiness, Templ SSR + `/api/` + in-process background workers + built-in `probe`; only published port is loopback `127.0.0.1:8080`.                   |
+| Fake provider    | Private, bounded deterministic fixture on 8090, no live credentials or external calls.                                                                                                           |
 
 Application filesystems are read-only. All services are non-root, drop capabilities, use no-new-privileges, and bound CPU, RAM and processes. `app`, `migrate`, `devstack`, `fakeprovider`, and `stock` binaries share one `bliss-app` image. No Docker socket or home directory mounts. The database uses its normal writable runtime/data locations.
 

@@ -4,39 +4,39 @@ Bliss Atelier Perfumes is a **Go + Templ + PostgreSQL** modular monolith serving
 
 ## Core Product & Architecture
 
-| Document | Purpose |
-| --- | --- |
-| [Scope](scope.md) | Product boundaries, open owner decisions, and completion criteria |
-| [R01 decisions](release-scope-decisions.md) | Confirmed owner policies and release scope decisions |
-| [Architecture](architecture.md) | Current Go + Templ + PostgreSQL layout, boundaries, and workflows |
-| [Simplification plan](simplification-plan.md) | Completed phased consolidation (Slices A–D) into 1 Go binary + PostgreSQL |
-| [Naming and code rules](naming-and-code-rules.md) | Go, frontend, SQL, API conventions, and the Proof-of-Need Rule |
-| [Shopper journey](shopper-journey.md) | Storefront browsing, cart, checkout, order tracking, and guest access |
-| [Admin operations](admin-operations.md) | Staff dashboard, RBAC permissions, exchanges, POS, and reports |
-| [API and event contracts](api-and-event-contracts.md) | HTTP contracts, errors, and idempotency semantics |
-| [Security and data](security-and-data.md) | Access control, secrets, payment trust, and data retention |
+| Document                                              | Purpose                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------- |
+| [Scope](scope.md)                                     | Product boundaries, open owner decisions, and completion criteria         |
+| [R01 decisions](release-scope-decisions.md)           | Confirmed owner policies and release scope decisions                      |
+| [Architecture](architecture.md)                       | Current Go + Templ + PostgreSQL layout, boundaries, and workflows         |
+| [Simplification plan](simplification-plan.md)         | Completed phased consolidation (Slices A–D) into 1 Go binary + PostgreSQL |
+| [Naming and code rules](naming-and-code-rules.md)     | Go, frontend, SQL, API conventions, and the Proof-of-Need Rule            |
+| [Shopper journey](shopper-journey.md)                 | Storefront browsing, cart, checkout, order tracking, and guest access     |
+| [Admin operations](admin-operations.md)               | Staff dashboard, RBAC permissions, exchanges, POS, and reports            |
+| [API and event contracts](api-and-event-contracts.md) | HTTP contracts, errors, and idempotency semantics                         |
+| [Security and data](security-and-data.md)             | Access control, secrets, payment trust, and data retention                |
 
 ## Payments & Inventory
 
-| Document | Purpose |
-| --- | --- |
-| [R02 NCBA payments](ncba-payments.md) | NCBA bank-guide contracts, collection mapping, and onboarding gates |
-| [R04 inventory reconciliation](inventory-reconciliation.md) | Stock authority workflow, opening counts, and discrepancy rules |
-| [Stock workflow](stock-workflow.md) | Operator stock import, availability, and reconciliation commands |
-| [SQL migrations](sql-migrations.md) | Transactional pgx SQL migration runner, checksums, and recovery |
+| Document                                                    | Purpose                                                             |
+| ----------------------------------------------------------- | ------------------------------------------------------------------- |
+| [R02 NCBA payments](ncba-payments.md)                       | NCBA bank-guide contracts, collection mapping, and onboarding gates |
+| [R04 inventory reconciliation](inventory-reconciliation.md) | Stock authority workflow, opening counts, and discrepancy rules     |
+| [Stock workflow](stock-workflow.md)                         | Operator stock import, availability, and reconciliation commands    |
+| [SQL migrations](sql-migrations.md)                         | Transactional pgx SQL migration runner, checksums, and recovery     |
 
 ## Local Setup, CI & Operations
 
-| Document | Purpose |
-| --- | --- |
-| [Docker core setup](docker-core.md) | Local Docker Compose stack, secrets generation, and readiness checks |
-| [Development workflow](development-workflow.md) | Local checks, branches, PRs, and review discipline |
-| [Testing](testing.md) | Correctness, security, browser, and recovery verification |
-| [CI/CD](ci-cd.md) | Build, check, and release workflows |
-| [Required PR checks](pr-checks.md) | Security, contract, frontend CSS, and Docker validation gates |
-| [Deployment](deployment.md) | Environment requirements, release, and rollback procedures |
-| [OCI staging deployment](oci-staging-deployment.md) | Oracle Cloud staging deployment and TLS/Caddy configuration |
-| [Operations](operations.md) | Health endpoints, backups, and incident procedures |
+| Document                                            | Purpose                                                              |
+| --------------------------------------------------- | -------------------------------------------------------------------- |
+| [Docker core setup](docker-core.md)                 | Local Docker Compose stack, secrets generation, and readiness checks |
+| [Development workflow](development-workflow.md)     | Local checks, branches, PRs, and review discipline                   |
+| [Testing](testing.md)                               | Correctness, security, browser, and recovery verification            |
+| [CI/CD](ci-cd.md)                                   | Build, check, and release workflows                                  |
+| [Required PR checks](pr-checks.md)                  | Security, contract, frontend CSS, and Docker validation gates        |
+| [Deployment](deployment.md)                         | Environment requirements, release, and rollback procedures           |
+| [OCI staging deployment](oci-staging-deployment.md) | Oracle Cloud staging deployment and TLS/Caddy configuration          |
+| [Operations](operations.md)                         | Health endpoints, backups, and incident procedures                   |
 
 ## Active Runbooks
 

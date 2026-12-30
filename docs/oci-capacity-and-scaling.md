@@ -9,11 +9,11 @@
 
 `oci compute compute-capacity-report create` in `KcKr:AF-JOHANNESBURG-1-AD-1` (2026-12-04) reported `OUT_OF_HOST_CAPACITY` for all additional Always Free compute shapes:
 
-| Shape | Config | Status |
-| :--- | :--- | :--- |
-| `VM.Standard.A1.Flex` | 4 OCPU / 24 GB RAM | `OUT_OF_HOST_CAPACITY` |
-| `VM.Standard.A1.Flex` | 2 OCPU / 12 GB RAM | `OUT_OF_HOST_CAPACITY` |
-| `VM.Standard.A1.Flex` | 1 OCPU / 6 GB RAM | `OUT_OF_HOST_CAPACITY` |
+| Shape                             | Config              | Status                 |
+| :-------------------------------- | :------------------ | :--------------------- |
+| `VM.Standard.A1.Flex`             | 4 OCPU / 24 GB RAM  | `OUT_OF_HOST_CAPACITY` |
+| `VM.Standard.A1.Flex`             | 2 OCPU / 12 GB RAM  | `OUT_OF_HOST_CAPACITY` |
+| `VM.Standard.A1.Flex`             | 1 OCPU / 6 GB RAM   | `OUT_OF_HOST_CAPACITY` |
 | `VM.Standard.E2.1.Micro` (2nd VM) | 1/8 OCPU / 1 GB RAM | `OUT_OF_HOST_CAPACITY` |
 
 ---

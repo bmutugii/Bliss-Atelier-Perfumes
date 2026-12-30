@@ -1,6 +1,7 @@
 function resolveOrderIdFromLocation(pathname, search, activeOrder) {
-  const pathMatch =
-    /^\/order\/([^/]+)\/(?:confirmation|track)\/?$/.exec(pathname || "");
+  const pathMatch = /^\/order\/([^/]+)\/(?:confirmation|track)\/?$/.exec(
+    pathname || "",
+  );
   if (pathMatch && pathMatch[1]) {
     try {
       return decodeURIComponent(pathMatch[1]).trim();
@@ -48,7 +49,8 @@ function extractOrderReceipt(order, payStatus) {
 }
 
 function computeConfirmationTotals(order) {
-  const breakdown = order && order.payable_breakdown ? order.payable_breakdown : null;
+  const breakdown =
+    order && order.payable_breakdown ? order.payable_breakdown : null;
   const quote = order && order.delivery_quote ? order.delivery_quote : null;
   const itemsSubtotal =
     breakdown && Number.isFinite(breakdown.items_subtotal_kes)

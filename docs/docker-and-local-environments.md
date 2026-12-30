@@ -4,14 +4,14 @@ Status: the [R07 core stack and runnable setup](docker-core.md) implements the u
 
 ## Configuration files
 
-| File                    | Responsibility                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------ |
-| `Dockerfile`            | Multi-stage Go compilation and non-root scratch runtime (`app`, `migrate`, `devstack`, `fakeprovider`, `stock`) |
-| `.dockerignore`         | Root build-context allowlist excluding environment files, keys and local credentials |
-| `cmd/app/main.go`       | Unified Go entrypoint serving Templ SSR (`/`), `/api/`, `/health/*`, background workers, and `probe` |
-| `compose.yaml`          | Core unified `app` + PostgreSQL + `migrate` + `fake-provider` development environment |
-| `compose.staging.yaml`  | Digest-pinned staging topology with PostgreSQL, `migrate`, unified `app`, and Caddy HTTPS proxy |
-| `.env.example`          | Root Compose non-secret placeholders; never real credentials                         |
+| File                   | Responsibility                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `Dockerfile`           | Multi-stage Go compilation and non-root scratch runtime (`app`, `migrate`, `devstack`, `fakeprovider`, `stock`) |
+| `.dockerignore`        | Root build-context allowlist excluding environment files, keys and local credentials                            |
+| `cmd/app/main.go`      | Unified Go entrypoint serving Templ SSR (`/`), `/api/`, `/health/*`, background workers, and `probe`            |
+| `compose.yaml`         | Core unified `app` + PostgreSQL + `migrate` + `fake-provider` development environment                           |
+| `compose.staging.yaml` | Digest-pinned staging topology with PostgreSQL, `migrate`, unified `app`, and Caddy HTTPS proxy                 |
+| `.env.example`         | Root Compose non-secret placeholders; never real credentials                                                    |
 
 Final paths follow implementation decisions, with docs updated together. Browser uses public frontend origin; API connects to service DNS names internally. `localhost` inside a container is that container. Callback URLs must be publicly reachable HTTPS for sandbox/provider checks; a local service name is not a public callback endpoint.
 

@@ -498,8 +498,12 @@ async function syncAccountAlertBadge() {
   }
   try {
     const data = await shop.request("/account/alerts");
-    const currentShop = typeof window !== "undefined" ? window.BlissShopper : null;
-    if (seq !== alertBadgeSeq || (currentShop?.user?.id || "") !== expectedUserId) {
+    const currentShop =
+      typeof window !== "undefined" ? window.BlissShopper : null;
+    if (
+      seq !== alertBadgeSeq ||
+      (currentShop?.user?.id || "") !== expectedUserId
+    ) {
       return;
     }
     const count = Number(data?.unread_count || 0);
@@ -539,7 +543,10 @@ async function loadAlertCapabilities() {
     alertCapabilities.error = true;
     alertCapabilities.emailEnabled = false;
   }
-  if (typeof document !== "undefined" && typeof document.dispatchEvent === "function") {
+  if (
+    typeof document !== "undefined" &&
+    typeof document.dispatchEvent === "function"
+  ) {
     document.dispatchEvent(new Event("alertsCapabilitiesLoaded"));
   }
   return alertCapabilities;
@@ -550,10 +557,13 @@ async function checkGuestRestockAlertStatus(subscriptionId, token) {
     return null;
   }
   const params = new URLSearchParams({ id: subscriptionId, token });
-  const response = await fetch(`/api/alerts/restock/unsubscribe?${params.toString()}`, {
-    headers: { Accept: "application/json" },
-    cache: "no-store",
-  });
+  const response = await fetch(
+    `/api/alerts/restock/unsubscribe?${params.toString()}`,
+    {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    },
+  );
   if (response.status === 400) {
     return { active: false };
   }
@@ -620,10 +630,7 @@ function addToCart(id) {
     }
     const shop = typeof window !== "undefined" ? window.BlissShopper : null;
     if (shop && shop.user) {
-      showCartToast(
-        `${p.name} added to cart — saving restock alert...`,
-        true,
-      );
+      showCartToast(`${p.name} added to cart — saving restock alert...`, true);
       subscribeRestockAlert(id)
         .then(() => {
           showCartToast(
@@ -728,11 +735,14 @@ const WISHLIST_STORAGE_KEY = "bliss_wishlist";
 
 function loadWishlist() {
   try {
-    const saved = JSON.parse(localStorage.getItem(WISHLIST_STORAGE_KEY) || "[]");
+    const saved = JSON.parse(
+      localStorage.getItem(WISHLIST_STORAGE_KEY) || "[]",
+    );
     if (!Array.isArray(saved)) return [];
     const seen = new Set();
     return saved.filter((id) => {
-      if (typeof id !== "string" || !/^p[0-9]+$/.test(id) || seen.has(id)) return false;
+      if (typeof id !== "string" || !/^p[0-9]+$/.test(id) || seen.has(id))
+        return false;
       seen.add(id);
       return true;
     });

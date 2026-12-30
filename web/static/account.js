@@ -90,8 +90,7 @@ function loadAccountPreferences(scope = "guest") {
   const saved = store[scope];
   return {
     notes: Array.isArray(saved?.notes) ? saved.notes : [],
-    deliveryOption:
-      saved?.deliveryOption === "pickup" ? "pickup" : "delivery",
+    deliveryOption: saved?.deliveryOption === "pickup" ? "pickup" : "delivery",
   };
 }
 
@@ -99,8 +98,7 @@ function saveAccountPreferences(prefs, scope = "guest") {
   const store = readScopedStore(ACCOUNT_PREFS_KEY);
   const next = {
     notes: Array.isArray(prefs?.notes) ? prefs.notes : [],
-    deliveryOption:
-      prefs?.deliveryOption === "pickup" ? "pickup" : "delivery",
+    deliveryOption: prefs?.deliveryOption === "pickup" ? "pickup" : "delivery",
   };
   store[scope] = next;
   writeScopedStore(ACCOUNT_PREFS_KEY, store);
@@ -147,7 +145,11 @@ if (typeof document !== "undefined") {
       btn.addEventListener("click", () => {
         const target = btn.dataset.accountTab;
         activateTab(target);
-        if (typeof window !== "undefined" && window.history?.replaceState && target) {
+        if (
+          typeof window !== "undefined" &&
+          window.history?.replaceState &&
+          target
+        ) {
           window.history.replaceState(null, "", `#${target}`);
         }
       });
@@ -484,7 +486,10 @@ if (typeof document !== "undefined") {
       if (statusEl) statusEl.textContent = "Loading restock alerts...";
       try {
         const data = await shop.request("/account/alerts");
-        if (seq !== alertsRenderSeq || (shop?.user?.id || "") !== expectedUserId) {
+        if (
+          seq !== alertsRenderSeq ||
+          (shop?.user?.id || "") !== expectedUserId
+        ) {
           return;
         }
         const notifications = Array.isArray(data.notifications)
@@ -607,7 +612,10 @@ if (typeof document !== "undefined") {
             });
         }
       } catch (error) {
-        if (seq !== alertsRenderSeq || (shop?.user?.id || "") !== expectedUserId) {
+        if (
+          seq !== alertsRenderSeq ||
+          (shop?.user?.id || "") !== expectedUserId
+        ) {
           return;
         }
         if (statusEl) {

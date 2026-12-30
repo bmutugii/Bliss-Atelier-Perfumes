@@ -6,9 +6,7 @@
     "timeUnit": "DAYS",
     "isEnabled": true,
     "objectNameFilter": {
-      "inclusionPrefixes": [
-        "backup-"
-      ]
+      "inclusionPrefixes": ["backup-"]
     }
   }
 ]

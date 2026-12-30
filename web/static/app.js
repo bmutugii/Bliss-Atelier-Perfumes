@@ -14,7 +14,11 @@ function getPageSize() {
   if (mobilePaginationQuery) {
     return mobilePaginationQuery.matches ? 7 : 15;
   }
-  return typeof window !== "undefined" && window.innerWidth && window.innerWidth <= 767 ? 7 : 15;
+  return typeof window !== "undefined" &&
+    window.innerWidth &&
+    window.innerWidth <= 767
+    ? 7
+    : 15;
 }
 
 const searchInput = document.getElementById("searchInput");
@@ -210,12 +214,19 @@ function renderPagination(totalPages) {
   collectionPagination.querySelectorAll("[data-page]").forEach((btn) => {
     btn.onclick = () => {
       const targetPage = Number(btn.dataset.page);
-      if (!Number.isFinite(targetPage) || targetPage < 1 || targetPage > totalPages || targetPage === currentPage) {
+      if (
+        !Number.isFinite(targetPage) ||
+        targetPage < 1 ||
+        targetPage > totalPages ||
+        targetPage === currentPage
+      ) {
         return;
       }
       currentPage = targetPage;
       renderProducts();
-      document.getElementById("collection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      document
+        .getElementById("collection")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
     };
   });
 }
@@ -308,15 +319,13 @@ function getOrCreateModal() {
     document
       .getElementById("modalNext")
       ?.addEventListener("click", () => shiftModalImage(1));
-    document
-      .getElementById("modalAddToCart")
-      ?.addEventListener("click", () => {
-        const id = overlay.dataset.productId;
-        if (id) {
-          addToCart(id);
-          updateCartBadges();
-        }
-      });
+    document.getElementById("modalAddToCart")?.addEventListener("click", () => {
+      const id = overlay.dataset.productId;
+      if (id) {
+        addToCart(id);
+        updateCartBadges();
+      }
+    });
 
     document.addEventListener("keydown", (e) => {
       if (!overlay.classList.contains("open")) return;
@@ -326,16 +335,26 @@ function getOrCreateModal() {
         return;
       }
       if (e.key === "Tab") {
-        const focusable = Array.from(overlay.querySelectorAll(
-          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        )).filter((el) => el.getClientRects().length > 0);
+        const focusable = Array.from(
+          overlay.querySelectorAll(
+            'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.getClientRects().length > 0);
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
         if (!first) return;
-        if (e.shiftKey && (document.activeElement === first || !overlay.contains(document.activeElement))) {
+        if (
+          e.shiftKey &&
+          (document.activeElement === first ||
+            !overlay.contains(document.activeElement))
+        ) {
           e.preventDefault();
           last?.focus?.();
-        } else if (!e.shiftKey && (document.activeElement === last || !overlay.contains(document.activeElement))) {
+        } else if (
+          !e.shiftKey &&
+          (document.activeElement === last ||
+            !overlay.contains(document.activeElement))
+        ) {
           e.preventDefault();
           first?.focus?.();
         }

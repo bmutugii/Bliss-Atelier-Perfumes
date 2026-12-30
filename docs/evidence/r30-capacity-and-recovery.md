@@ -24,19 +24,19 @@
 
 ### 2.1 Local Cold vs. Warm Redis Cache (`GET /api/catalog`, 10k Orders Seeded)
 
-| Cache State | Samples | Avg (ms) | p95 (ms) | Max (ms) |
-| :--- | ---: | ---: | ---: | ---: |
-| Cold (post-`FLUSHDB`) | 10 | 27.40 | 105.79 | 105.79 |
-| Warm | 50 | 13.70 | 31.08 | 66.31 |
+| Cache State           | Samples | Avg (ms) | p95 (ms) | Max (ms) |
+| :-------------------- | ------: | -------: | -------: | -------: |
+| Cold (post-`FLUSHDB`) |      10 |    27.40 |   105.79 |   105.79 |
+| Warm                  |      50 |    13.70 |    31.08 |    66.31 |
 
 ### 2.2 Local `k6` Load Runs
 
-| Run | Duration / Profile | Requests | Read p95 | Write p95 | Unexpected 5xx | Notes |
-| :--- | :--- | ---: | ---: | ---: | ---: | :--- |
-| **CI Sized Gate (`ubuntu-24.04`, run `47774577870`, `docs/evidence/r30-capacity-and-recovery.json`)** | `10s` warmup (`5/s`), `20s` steady (`10/s`), `15s` burst (`30/s`) (`1g` DB, `512m` API) | 702 | **21.11 ms** | **10.61 ms** | **0.00%** | **PASSED** (`exitCode: 0`, `cold p95 = 343.57 ms`, `warm p95 = 1.68 ms`, `dbActiveConnections = 7`, `outboxPendingAfterLoad = 20`) |
-| Historical Smoke (`062f2ba`, Windows WSL2) | `10s` warmup (`5/s`), `20s` steady (`10/s`), `15s` burst (`30/s`) | 637 | 3,385.47 ms | 3,189.60 ms | 0.63% | Burst saturated `0.5` CPU / `128m` app caps |
-| Full Steady + Burst (`task-4048`) | `10s` warmup (`5/s`), `30m` steady (`10/s`), `10m` burst (`30/s`) | 31,463 (13.06/s avg; 4,589 dropped) | 3,410 ms (med 100.34 ms) | 3,280 ms (med 76.99 ms) | 1.60% (505/31,463) | Errors concentrated in `10m` `30/s` burst |
-| 2-Hour Soak (`task-4274`, `512m` DB / `256m` app override) | `2h0m` @ `10/s` | 17,499 (2.43/s avg; 54,502 dropped) | 60,000 ms (med 6,110 ms) | 60,000 ms (med 8,380 ms) | 58.23% (10,190/17,499) | Completed `2h` soak (`0` interrupted); `poll 200` (`X-Guest-Token`) succeeded `265` times; `db` entered `57P03` recovery under Docker Desktop WSL2 (`3.728 GiB`) contention |
+| Run                                                                                                   | Duration / Profile                                                                      |                            Requests |                 Read p95 |                Write p95 |         Unexpected 5xx | Notes                                                                                                                                                                       |
+| :---------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- | ----------------------------------: | -----------------------: | -----------------------: | ---------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CI Sized Gate (`ubuntu-24.04`, run `47774577870`, `docs/evidence/r30-capacity-and-recovery.json`)** | `10s` warmup (`5/s`), `20s` steady (`10/s`), `15s` burst (`30/s`) (`1g` DB, `512m` API) |                                 702 |             **21.11 ms** |             **10.61 ms** |              **0.00%** | **PASSED** (`exitCode: 0`, `cold p95 = 343.57 ms`, `warm p95 = 1.68 ms`, `dbActiveConnections = 7`, `outboxPendingAfterLoad = 20`)                                          |
+| Historical Smoke (`062f2ba`, Windows WSL2)                                                            | `10s` warmup (`5/s`), `20s` steady (`10/s`), `15s` burst (`30/s`)                       |                                 637 |              3,385.47 ms |              3,189.60 ms |                  0.63% | Burst saturated `0.5` CPU / `128m` app caps                                                                                                                                 |
+| Full Steady + Burst (`task-4048`)                                                                     | `10s` warmup (`5/s`), `30m` steady (`10/s`), `10m` burst (`30/s`)                       | 31,463 (13.06/s avg; 4,589 dropped) | 3,410 ms (med 100.34 ms) |  3,280 ms (med 76.99 ms) |     1.60% (505/31,463) | Errors concentrated in `10m` `30/s` burst                                                                                                                                   |
+| 2-Hour Soak (`task-4274`, `512m` DB / `256m` app override)                                            | `2h0m` @ `10/s`                                                                         | 17,499 (2.43/s avg; 54,502 dropped) | 60,000 ms (med 6,110 ms) | 60,000 ms (med 8,380 ms) | 58.23% (10,190/17,499) | Completed `2h` soak (`0` interrupted); `poll 200` (`X-Guest-Token`) succeeded `265` times; `db` entered `57P03` recovery under Docker Desktop WSL2 (`3.728 GiB`) contention |
 
 ### 2.3 Non-Destructive OCI Staging Baseline (`http://129.151.166.196/`)
 
@@ -50,12 +50,12 @@
 
 ## 3. Integrated Concurrency & Failure Recovery Drills (Local)
 
-| Drill | Method | Result | Invariant Verified |
-| :--- | :--- | :--- | :--- |
-| Last-item concurrency race | 10 parallel `POST /api/orders` (`pay_now`) on `p23` (`stock = 1`) | **Passed** | `1` order created (`201`), `9` rejected (`409 insufficient_stock`), `0` oversells, remaining available stock = `0` |
-| Same-key idempotency race | 5 parallel `POST /api/orders` with identical `Idempotency-Key` | **Passed** | `1` distinct order created |
-| Redis cache outage & recovery | `docker compose stop redis`, issue read + write, `start redis` | **Passed** | Read `200`, write `201` during outage; clean recovery |
-| Backup & post-restore reconciliation | `pg_dump -Fc` + `TRUNCATE` + `pg_restore --data-only` (`56eb9d3`) | **Passed** | `10,013` orders intact, `0` negative stock |
+| Drill                                | Method                                                            | Result     | Invariant Verified                                                                                                 |
+| :----------------------------------- | :---------------------------------------------------------------- | :--------- | :----------------------------------------------------------------------------------------------------------------- |
+| Last-item concurrency race           | 10 parallel `POST /api/orders` (`pay_now`) on `p23` (`stock = 1`) | **Passed** | `1` order created (`201`), `9` rejected (`409 insufficient_stock`), `0` oversells, remaining available stock = `0` |
+| Same-key idempotency race            | 5 parallel `POST /api/orders` with identical `Idempotency-Key`    | **Passed** | `1` distinct order created                                                                                         |
+| Redis cache outage & recovery        | `docker compose stop redis`, issue read + write, `start redis`    | **Passed** | Read `200`, write `201` during outage; clean recovery                                                              |
+| Backup & post-restore reconciliation | `pg_dump -Fc` + `TRUNCATE` + `pg_restore --data-only` (`56eb9d3`) | **Passed** | `10,013` orders intact, `0` negative stock                                                                         |
 
 ---
 
@@ -72,10 +72,10 @@
 
 Do **not** remove `mem_limit` / `cpus` caps completely when running on a VM. Removing caps on a `952 MiB` `E2.1.Micro` host risks host-level swap thrashing or kernel OOM-killing `sshd`/`dockerd` (locking out SSH). Instead, keep `compose.yaml` bounded for CI (`Docker core validation`) and size `compose.staging.yaml` to the host:
 
-| Host Shape | `db` | `api` | `frontend` | `redis` | Notes |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`VM.Standard.E2.1.Micro`** (`952 MiB` RAM, 1/8 OCPU) | `384m` | `128m`, `1.0` CPU | `128m`, `1.0` CPU | `64m–96m` | Keeps total container caps under `~750 MiB` so `~200 MiB` stays reserved for Ubuntu, `dockerd`, and `sshd`. |
-| **`VM.Standard.A1.Flex`** (`12–24 GB` RAM, `2–4` OCPU, #124) | `2g–4g`, `2.0` CPU | `512m–1g`, `2.0` CPU | `512m`, `1.0` CPU | `256m` | Eliminates `db` crash-recovery OOMs and `0.5`-CPU burst throttling while still protecting the host OS from runaway leaks. |
+| Host Shape                                                   | `db`               | `api`                | `frontend`        | `redis`   | Notes                                                                                                                     |
+| :----------------------------------------------------------- | :----------------- | :------------------- | :---------------- | :-------- | :------------------------------------------------------------------------------------------------------------------------ |
+| **`VM.Standard.E2.1.Micro`** (`952 MiB` RAM, 1/8 OCPU)       | `384m`             | `128m`, `1.0` CPU    | `128m`, `1.0` CPU | `64m–96m` | Keeps total container caps under `~750 MiB` so `~200 MiB` stays reserved for Ubuntu, `dockerd`, and `sshd`.               |
+| **`VM.Standard.A1.Flex`** (`12–24 GB` RAM, `2–4` OCPU, #124) | `2g–4g`, `2.0` CPU | `512m–1g`, `2.0` CPU | `512m`, `1.0` CPU | `256m`    | Eliminates `db` crash-recovery OOMs and `0.5`-CPU burst throttling while still protecting the host OS from runaway leaks. |
 
 ---
 
@@ -84,5 +84,3 @@ Do **not** remove `mem_limit` / `cpus` caps completely when running on a VM. Rem
 - **Schema / Config / API Changes:** `N/A` — this change updates the R30 `k6` funnel payload, R30 capacity runner (`1g` DB / `512m` API override, Linux `curl` + `k6` output permissions, R27 data-only `pg_restore` pattern), GitHub Actions workflow `.github/workflows/r30-capacity.yaml`, and R30 evidence docs. No production schema, server config, or API contracts were changed.
 - **Authorization, Secrets, PII & Operational Signals:** Synthetic seed (`scripts/r30-seed.sql`) uses synthetic guest orders only (`0` real PII). On OCI staging, PostgreSQL (`5432`) and Redis (`6379`) on `84.12.110.151` (`10.0.0.95`) are isolated to `10.0.0.120/32` via OCI NSG `bliss-db-nsg` + `iptables` and verified unreachable from the public internet.
 - **Scope & Open Blockers:** Latency/load gates (`read p95 = 21.11 ms`, `write p95 = 10.61 ms`, `0.00%` unexpected 5xx) and all 4 failure/restore drills passed on sized Linux Docker (`ubuntu-24.04`, `56eb9d3`). Production `VM.Standard.A1.Flex` provisioning and Cloudflare Edge remain tracked in open issue `#124` (`af-johannesburg-1` `Out of host capacity`, no domain registered yet).
-
-

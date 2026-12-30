@@ -68,7 +68,10 @@ const exception = {
         "usr-customer": "customer",
       };
       let counterSubmitted = false;
-      let counterPaymentStatus = { paymentStatus: "PAID", fulfillmentStatus: "fulfilled" };
+      let counterPaymentStatus = {
+        paymentStatus: "PAID",
+        fulfillmentStatus: "fulfilled",
+      };
       page.on("pageerror", (error) => errors.push(error.message));
       await page.route("**/api/**", async (route) => {
         const request = route.request(),
@@ -96,17 +99,19 @@ const exception = {
         if (endpoint === "/api/catalog")
           return route.fulfill({
             json: {
-              products: [{
-                id: "prod-arabian-wood",
-                name: "Arabian Wood",
-                priceKes: counterSubmitted ? 3000 : 2500,
-                stock: counterSubmitted ? 1 : 3,
-                size: "50ml",
-              }],
+              products: [
+                {
+                  id: "prod-arabian-wood",
+                  name: "Arabian Wood",
+                  priceKes: counterSubmitted ? 3000 : 2500,
+                  stock: counterSubmitted ? 1 : 3,
+                  size: "50ml",
+                },
+              ],
             },
           });
-          if (endpoint === "/api/orders/counter-test/payment-status")
-            return route.fulfill({ json: counterPaymentStatus });
+        if (endpoint === "/api/orders/counter-test/payment-status")
+          return route.fulfill({ json: counterPaymentStatus });
         if (request.method() === "POST") {
           writes.push({
             endpoint,
@@ -128,7 +133,10 @@ const exception = {
             endpoint + " omitted CSRF",
           );
           if (endpoint === "/api/operations/counter-order") {
-            assert.ok(request.headers()["idempotency-key"], "Missing idempotency key");
+            assert.ok(
+              request.headers()["idempotency-key"],
+              "Missing idempotency key",
+            );
             counterSubmitted = true;
             return route.fulfill({
               status: 201,
@@ -137,13 +145,15 @@ const exception = {
                   id: "counter-test",
                   channel: "counter",
                   totalKes: 5000,
-                  items: [{
-                    productName: "Arabian Wood",
-                    productSize: "50ml",
-                    qty: 2,
-                    unitPriceKes: 2500,
-                    subtotalKes: 5000,
-                  }],
+                  items: [
+                    {
+                      productName: "Arabian Wood",
+                      productSize: "50ml",
+                      qty: 2,
+                      unitPriceKes: 2500,
+                      subtotalKes: 5000,
+                    },
+                  ],
                 },
                 quote_required: false,
                 stkPush: {},
@@ -190,19 +200,28 @@ const exception = {
             };
             return route.fulfill({ status: 201, json: exchangeState });
           }
-          if (endpoint.startsWith("/api/operations/exchanges/") && endpoint.endsWith("/inspect")) {
+          if (
+            endpoint.startsWith("/api/operations/exchanges/") &&
+            endpoint.endsWith("/inspect")
+          ) {
             const body = request.postDataJSON();
             exchangeState.status = "inspected";
             exchangeState.inspection_passed = Boolean(body.passed);
             exchangeState.inspection_notes = body.notes;
             return route.fulfill({ json: exchangeState });
           }
-          if (endpoint.startsWith("/api/operations/exchanges/") && endpoint.endsWith("/approve")) {
+          if (
+            endpoint.startsWith("/api/operations/exchanges/") &&
+            endpoint.endsWith("/approve")
+          ) {
             exchangeState.status = "approved";
             exchangeState.decision_reason = request.postDataJSON().reason;
             return route.fulfill({ json: exchangeState });
           }
-          if (endpoint.startsWith("/api/operations/exchanges/") && endpoint.endsWith("/complete")) {
+          if (
+            endpoint.startsWith("/api/operations/exchanges/") &&
+            endpoint.endsWith("/complete")
+          ) {
             exchangeState.status = "completed";
             exchangeState.topup_receipt = request.postDataJSON().topup_receipt;
             exchangeState.items[0].quarantine_status = "released_to_stock";
@@ -316,21 +335,47 @@ const exception = {
               pending_order_count: 1,
               average_order_value_kes: 3750,
               payment_corrections: [],
-              daily: [{ date: "2026-11-27", paid_orders: 2, product_revenue_kes: 7500, transport_fees_kes: 750, exchange_topup_kes: 1000 }],
+              daily: [
+                {
+                  date: "2026-11-27",
+                  paid_orders: 2,
+                  product_revenue_kes: 7500,
+                  transport_fees_kes: 750,
+                  exchange_topup_kes: 1000,
+                },
+              ],
             },
           });
         }
         if (endpoint === "/api/admin/reports/funnel") {
           assert.equal(role, "owner");
           return route.fulfill({
-            json: { catalog_views: 12, cart_adds: 5, checkout_starts: 3, payment_initiated: 3, settled_orders: 2 },
+            json: {
+              catalog_views: 12,
+              cart_adds: 5,
+              checkout_starts: 3,
+              payment_initiated: 3,
+              settled_orders: 2,
+            },
           });
         }
         if (endpoint === "/api/admin/reports/stock-movements") {
           assert.equal(role, "owner");
           return route.fulfill({
             json: {
-              movements: [{ batch_id: "b1", kind: "receipt", product_id: "p1", product_name: "Arabian Wood", delta: 10, balance: 10, actor: "owner", evidence: "Opening", created_at: now }],
+              movements: [
+                {
+                  batch_id: "b1",
+                  kind: "receipt",
+                  product_id: "p1",
+                  product_name: "Arabian Wood",
+                  delta: 10,
+                  balance: 10,
+                  actor: "owner",
+                  evidence: "Opening",
+                  created_at: now,
+                },
+              ],
               total: 1,
             },
           });
@@ -364,30 +409,58 @@ const exception = {
         if (role === "employee") {
           await page.goto(base + "/admin/counter");
           await page.getByRole("button", { name: "Add to sale" }).click();
-          await page.getByRole("button", { name: "Increase Arabian Wood quantity" }).click();
-          assert.match(await page.locator("#counterTotal").textContent(), /5,000/);
-          await page.locator("#counterCheckoutForm input[name=phone]").fill("0712345678");
-          await page.locator("#counterPay").evaluate(button => {
+          await page
+            .getByRole("button", { name: "Increase Arabian Wood quantity" })
+            .click();
+          assert.match(
+            await page.locator("#counterTotal").textContent(),
+            /5,000/,
+          );
+          await page
+            .locator("#counterCheckoutForm input[name=phone]")
+            .fill("0712345678");
+          await page.locator("#counterPay").evaluate((button) => {
             button.click();
-            if (!button.disabled) throw new Error("Checkout button was not disabled");
+            if (!button.disabled)
+              throw new Error("Checkout button was not disabled");
             button.click();
           });
           await page.waitForSelector("#counterPaymentState[data-kind=success]");
-          assert.match(await page.locator("#counterPaymentState").textContent(), /Sale collected successfully/);
-          assert.equal(writes.filter(w => w.endpoint === "/api/operations/counter-order").length, 1);
+          assert.match(
+            await page.locator("#counterPaymentState").textContent(),
+            /Sale collected successfully/,
+          );
+          assert.equal(
+            writes.filter((w) => w.endpoint === "/api/operations/counter-order")
+              .length,
+            1,
+          );
           await page.locator("#counterNewSale").click();
           counterSubmitted = false;
-          counterPaymentStatus = { paymentStatus: "PENDING", latestAttempt: { status: "failed" } };
+          counterPaymentStatus = {
+            paymentStatus: "PENDING",
+            latestAttempt: { status: "failed" },
+          };
           await page.reload();
           await page.getByRole("button", { name: "Add to sale" }).click();
-          await page.getByRole("button", { name: "Increase Arabian Wood quantity" }).click();
-          await page.locator("#counterCheckoutForm input[name=phone]").fill("0712345678");
+          await page
+            .getByRole("button", { name: "Increase Arabian Wood quantity" })
+            .click();
+          await page
+            .locator("#counterCheckoutForm input[name=phone]")
+            .fill("0712345678");
           await page.locator("#counterPay").click();
           await page.waitForSelector("#counterRetry:visible");
           await page.reload();
           await page.waitForSelector("#counterRetry:visible");
-          assert.match(await page.locator("#counterTotal").textContent(), /5,000/);
-          assert.match(await page.locator("#counterCartItems").textContent(), /× 2/);
+          assert.match(
+            await page.locator("#counterTotal").textContent(),
+            /5,000/,
+          );
+          assert.match(
+            await page.locator("#counterCartItems").textContent(),
+            /× 2/,
+          );
           counterPaymentStatus = { paymentStatus: "EXPIRED" };
           await page.waitForSelector("#counterRetry", { state: "hidden" });
           assert.equal(await page.locator("#counterRetry").isVisible(), false);
@@ -395,8 +468,14 @@ const exception = {
           await page.locator("#counterNewSale").click();
           await page.goto(base + "/admin");
           await page.waitForSelector("#ordersRows button");
-          assert.equal(await page.locator("#metricCounterSales").textContent(), "1");
-          assert.match(await page.locator("#metricCounterRevenue").textContent(), /5,000/);
+          assert.equal(
+            await page.locator("#metricCounterSales").textContent(),
+            "1",
+          );
+          assert.match(
+            await page.locator("#metricCounterRevenue").textContent(),
+            /5,000/,
+          );
         }
         if (canManage) {
           await page.goto(base + "/admin/inventory");
@@ -579,16 +658,34 @@ const exception = {
           const cells = customerRow.locator("td");
           assert.equal(await cells.count(), 6);
           assert.equal(await cells.nth(0).textContent(), "Anonymous Shopper");
-          assert.equal(await cells.nth(1).textContent(), "customer@example.test");
+          assert.equal(
+            await cells.nth(1).textContent(),
+            "customer@example.test",
+          );
           assert.equal(await cells.nth(2).textContent(), "Customer");
           assert.equal(await cells.nth(3).textContent(), "Inactive");
           assert.equal(await cells.nth(4).textContent(), "20 Nov 2026");
-          assert.equal(await customerRow.locator(".admin-status-pill.is-inactive").count(), 1);
-          assert.equal(await page.locator("#usersRows .admin-status-pill.is-active").count(), 2);
-          assert.ok(!(await page.locator("#usersRows").textContent()).includes("usr-"));
+          assert.equal(
+            await customerRow.locator(".admin-status-pill.is-inactive").count(),
+            1,
+          );
+          assert.equal(
+            await page
+              .locator("#usersRows .admin-status-pill.is-active")
+              .count(),
+            2,
+          );
+          assert.ok(
+            !(await page.locator("#usersRows").textContent()).includes("usr-"),
+          );
           const desktopViewport = page.viewportSize();
           await page.setViewportSize({ width: 390, height: 844 });
-          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+          assert.ok(
+            await page.evaluate(
+              () =>
+                document.documentElement.scrollWidth <= window.innerWidth + 1,
+            ),
+          );
           assert.ok(await page.locator("#usersRows").isVisible());
           await page.setViewportSize(desktopViewport);
           assert.equal(await page.locator("#usersRows select").count(), 0);
@@ -629,8 +726,14 @@ const exception = {
           assert.deepEqual(writes.at(-1).body, { role: "customer" });
           await page.goto(base + "/admin/reports");
           await page.waitForSelector("#reportsDailyRows tr");
-          assert.match(await page.locator("#reportSettled").textContent(), /7,500/);
-          assert.match(await page.locator("#reportsStockRows").textContent(), /Arabian Wood/);
+          assert.match(
+            await page.locator("#reportSettled").textContent(),
+            /7,500/,
+          );
+          assert.match(
+            await page.locator("#reportsStockRows").textContent(),
+            /Arabian Wood/,
+          );
         }
         if (role === "employee") {
           await page.goto(base + "/admin/users");
@@ -681,28 +784,76 @@ const exception = {
           await page.goto(base + "/admin/exchanges");
           await page.waitForSelector("#openExchangeCreate");
           await page.locator("#openExchangeCreate").click();
-          await page.fill('#exchangeCreateForm [name="order_id"]', "ord-paid-1");
-          await page.fill('#exchangeCreateForm [name="returned_product_id"]', "p1");
-          await page.fill('#exchangeCreateForm [name="replacement_product_id"]', "p2");
-          await page.fill('#exchangeCreateForm [name="reason"]', "Scent upgrade at shop");
-          await page.locator('#exchangeCreateForm button[type="submit"]').click();
-          await page.waitForSelector('#exchangesRows button');
+          await page.fill(
+            '#exchangeCreateForm [name="order_id"]',
+            "ord-paid-1",
+          );
+          await page.fill(
+            '#exchangeCreateForm [name="returned_product_id"]',
+            "p1",
+          );
+          await page.fill(
+            '#exchangeCreateForm [name="replacement_product_id"]',
+            "p2",
+          );
+          await page.fill(
+            '#exchangeCreateForm [name="reason"]',
+            "Scent upgrade at shop",
+          );
+          await page
+            .locator('#exchangeCreateForm button[type="submit"]')
+            .click();
+          await page.waitForSelector("#exchangesRows button");
           await page.getByRole("button", { name: "Manage exchange" }).click();
           await page.check('#exchangeInspectForm [name="passed"]');
-          await page.fill('#exchangeInspectForm [name="notes"]', "Unopened and unsprayed");
-          await page.locator('#exchangeInspectForm button[type="submit"]').click();
-          await page.waitForFunction(() => document.getElementById("exchangesRows").textContent.includes("inspected"));
+          await page.fill(
+            '#exchangeInspectForm [name="notes"]',
+            "Unopened and unsprayed",
+          );
+          await page
+            .locator('#exchangeInspectForm button[type="submit"]')
+            .click();
+          await page.waitForFunction(() =>
+            document
+              .getElementById("exchangesRows")
+              .textContent.includes("inspected"),
+          );
           await page.getByRole("button", { name: "Manage exchange" }).click();
-          await page.fill('#exchangeApproveForm [name="reason"]', "Within 48h window");
-          await page.locator('#exchangeApproveForm button[type="submit"]').click();
-          await page.waitForFunction(() => document.getElementById("exchangesRows").textContent.includes("approved"));
+          await page.fill(
+            '#exchangeApproveForm [name="reason"]',
+            "Within 48h window",
+          );
+          await page
+            .locator('#exchangeApproveForm button[type="submit"]')
+            .click();
+          await page.waitForFunction(() =>
+            document
+              .getElementById("exchangesRows")
+              .textContent.includes("approved"),
+          );
           await page.getByRole("button", { name: "Manage exchange" }).click();
-          await page.fill('#exchangeCompleteForm [name="topup_receipt"]', "MPESA-TOP-1");
-          await page.fill('#exchangeCompleteForm [name="topup_evidence"]', "Counter STK");
-          await page.locator('#exchangeCompleteForm button[type="submit"]').click();
-          await page.waitForFunction(() => document.getElementById("exchangesRows").textContent.includes("completed"));
+          await page.fill(
+            '#exchangeCompleteForm [name="topup_receipt"]',
+            "MPESA-TOP-1",
+          );
+          await page.fill(
+            '#exchangeCompleteForm [name="topup_evidence"]',
+            "Counter STK",
+          );
+          await page
+            .locator('#exchangeCompleteForm button[type="submit"]')
+            .click();
+          await page.waitForFunction(() =>
+            document
+              .getElementById("exchangesRows")
+              .textContent.includes("completed"),
+          );
           await page.goto(base + "/admin/reports");
-          await page.waitForFunction(() => document.getElementById("adminMessage").textContent.includes("Your role does not permit this section"));
+          await page.waitForFunction(() =>
+            document
+              .getElementById("adminMessage")
+              .textContent.includes("Your role does not permit this section"),
+          );
           assert.equal(await page.locator("#panelReports").isVisible(), false);
         }
         await page.setViewportSize({ width: 390, height: 844 });
@@ -729,11 +880,26 @@ const exception = {
         await page.goto(base + "/admin");
         await page.waitForSelector("#adminSignIn:not([hidden])");
       }
-      assert.equal(await page.locator('[data-section="audit-logs"]').count(), 0);
+      assert.equal(
+        await page.locator('[data-section="audit-logs"]').count(),
+        0,
+      );
       assert.equal(await page.locator("#panelAudit, #auditRows").count(), 0);
-      assert.equal(await page.locator('[data-panel="audit-logs"], [data-refresh="audit-logs"]').count(), 0);
-      assert.equal(requests.some((p) => p.includes("/admin/audit-logs")), false);
-      assert.deepEqual(errors, [], (testCase.label || role) + " browser errors");
+      assert.equal(
+        await page
+          .locator('[data-panel="audit-logs"], [data-refresh="audit-logs"]')
+          .count(),
+        0,
+      );
+      assert.equal(
+        requests.some((p) => p.includes("/admin/audit-logs")),
+        false,
+      );
+      assert.deepEqual(
+        errors,
+        [],
+        (testCase.label || role) + " browser errors",
+      );
       console.log("PASS admin browser:", testCase.label || role);
       await context.close();
     }

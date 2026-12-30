@@ -4,8 +4,7 @@
   const getAccountMenu = () => $("accountMenu");
   document.addEventListener("click", (event) => {
     const menu = getAccountMenu();
-    if (menu?.open && !menu.contains(event.target))
-      menu.open = false;
+    if (menu?.open && !menu.contains(event.target)) menu.open = false;
   });
   document.addEventListener("keydown", (event) => {
     const menu = getAccountMenu();
@@ -58,7 +57,8 @@
     const link = $("googleSignInPromptLink");
     if (link) {
       const returnPath = safeReturnPath(location.pathname, location.search);
-      link.href = "/api/auth/google?return_url=" + encodeURIComponent(returnPath);
+      link.href =
+        "/api/auth/google?return_url=" + encodeURIComponent(returnPath);
     }
     prompt.hidden = false;
   }

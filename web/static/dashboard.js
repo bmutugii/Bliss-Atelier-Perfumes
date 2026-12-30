@@ -92,9 +92,9 @@
           Accept: "application/json",
           ...(mutation
             ? {
-              "Content-Type": "application/json",
-              "X-CSRF-Token": context.csrfToken,
-            }
+                "Content-Type": "application/json",
+                "X-CSRF-Token": context.csrfToken,
+              }
             : {}),
           ...options.headers,
         },
@@ -125,9 +125,9 @@
         connection.dropped();
       const err = new Error(
         data.error ||
-        (response.status === 403
-          ? "Your role does not permit this action. Refresh your session if your permissions changed."
-          : `Request failed (${response.status}). Your draft is retained.`),
+          (response.status === 403
+            ? "Your role does not permit this action. Refresh your session if your permissions changed."
+            : `Request failed (${response.status}). Your draft is retained.`),
       );
       err.status = response.status;
       throw err;
@@ -274,7 +274,13 @@
       for (const item of counterOrder.items || []) {
         const line = el("div");
         line.className = "counter-cart-line";
-        line.append(el("span", `${item.productName || item.name} · ${item.productSize} × ${item.qty}`), el("span", money(item.subtotalKes)));
+        line.append(
+          el(
+            "span",
+            `${item.productName || item.name} · ${item.productSize} × ${item.qty}`,
+          ),
+          el("span", money(item.subtotalKes)),
+        );
         root.append(line);
       }
       $("counterTotal").textContent = money(counterOrder.totalKes || 0);
@@ -348,7 +354,10 @@
       );
       if (generation !== counterPollGeneration) return;
       const attempt = status.latestAttempt || {};
-      if (status.paymentStatus === "PAID" && status.fulfillmentStatus === "fulfilled") {
+      if (
+        status.paymentStatus === "PAID" &&
+        status.fulfillmentStatus === "fulfilled"
+      ) {
         stopCounterPolling();
         counterState(
           `Payment received${status.receiptNumber ? ` · Receipt ${status.receiptNumber}` : ""}. Sale collected successfully.`,
@@ -369,14 +378,23 @@
         ) ||
         ["failed", "cancelled", "expired"].includes(attempt.status)
       ) {
-        const attemptTerminal = ["failed", "cancelled", "expired"].includes(attempt.status);
+        const attemptTerminal = ["failed", "cancelled", "expired"].includes(
+          attempt.status,
+        );
         counterState(
           attempt.errorMessage ||
             "The M-Pesa request did not complete. Confirm with the customer before retrying.",
           "error",
         );
-        $("counterRetry").hidden = status.paymentStatus !== "PENDING" || !attemptTerminal || attempt.errorMessage === "Initiation timed out before provider transaction ID was established";
-        $("counterNewSale").hidden = !(["FAILED", "EXPIRED"].includes(status.paymentStatus) || (status.paymentStatus === "PENDING" && attemptTerminal));
+        $("counterRetry").hidden =
+          status.paymentStatus !== "PENDING" ||
+          !attemptTerminal ||
+          attempt.errorMessage ===
+            "Initiation timed out before provider transaction ID was established";
+        $("counterNewSale").hidden = !(
+          ["FAILED", "EXPIRED"].includes(status.paymentStatus) ||
+          (status.paymentStatus === "PENDING" && attemptTerminal)
+        );
         if (["PENDING", "RESOLUTION_REQUIRED"].includes(status.paymentStatus)) {
           counterPollTimer = setTimeout(pollCounterPayment, 2000);
         } else {
@@ -386,7 +404,11 @@
       }
       $("counterRetry").hidden = true;
       $("counterNewSale").hidden = attempt.status === "accepted";
-      counterState(attempt.status === "accepted" ? "Waiting for the customer to complete the M-Pesa prompt…" : "Payment initiation is unconfirmed. Verify payment before attempting another sale.");
+      counterState(
+        attempt.status === "accepted"
+          ? "Waiting for the customer to complete the M-Pesa prompt…"
+          : "Payment initiation is unconfirmed. Verify payment before attempting another sale.",
+      );
       counterPollTimer = setTimeout(pollCounterPayment, 2000);
     } catch (error) {
       if (generation !== counterPollGeneration) return;
@@ -399,11 +421,11 @@
     const data = await api("/catalog");
     counterProducts = data.products || [];
     if (!counterOrder) {
-    for (const [id, quantity] of counterCart) {
-      const product = counterProduct(id);
-      if (!product || product.stock <= 0) counterCart.delete(id);
-      else if (quantity > product.stock) counterCart.set(id, product.stock);
-    }
+      for (const [id, quantity] of counterCart) {
+        const product = counterProduct(id);
+        if (!product || product.stock <= 0) counterCart.delete(id);
+        else if (quantity > product.stock) counterCart.set(id, product.stock);
+      }
     }
     if (render) {
       renderCounterProducts();
@@ -511,13 +533,26 @@
         const name = u.name?.trim() || "Anonymous Shopper";
         cell(row, name).className = "admin-user-name";
         cell(row, u.email).className = "admin-user-email";
-        const role = el("span", u.role.charAt(0).toUpperCase() + u.role.slice(1));
+        const role = el(
+          "span",
+          u.role.charAt(0).toUpperCase() + u.role.slice(1),
+        );
         role.className = "admin-role-badge";
         cell(row, role);
         const status = el("span", u.is_active ? "Active" : "Inactive");
         status.className = `admin-status-pill ${u.is_active ? "is-active" : "is-inactive"}`;
         cell(row, status);
-        cell(row, u.created_at ? new Date(u.created_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Africa/Nairobi" }) : "—");
+        cell(
+          row,
+          u.created_at
+            ? new Date(u.created_at).toLocaleDateString("en-GB", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                timeZone: "Africa/Nairobi",
+              })
+            : "—",
+        );
         const controls = el("div");
         if (owner()) {
           if (u.role === "customer") {
@@ -655,7 +690,9 @@
             action("Manage exchange", () => openExchangeAction(ex)),
           );
         } else {
-          controls.append(el("span", ex.decision_reason || ex.topup_receipt || "Closed"));
+          controls.append(
+            el("span", ex.decision_reason || ex.topup_receipt || "Closed"),
+          );
         }
         cell(row, controls);
       },
@@ -684,10 +721,15 @@
       api(`/admin/reports/stock-movements?${stockParams.toString()}`),
     ]);
     $("reportSettled").textContent = money(sales.settled_product_revenue_kes);
-    $("reportTransport").textContent = `${money(sales.transport_fees_merchant_kes)} / ${money(sales.transport_fees_courier_kes)}`;
-    $("reportExchangeTopup").textContent = money(sales.exchange_topup_revenue_kes);
-    $("reportAOV").textContent = `${sales.paid_order_count || 0} · ${money(sales.average_order_value_kes)}`;
-    $("reportFunnel").textContent = `Funnel views ${funnel.catalog_views || 0} → carts ${funnel.cart_adds || 0} → checkouts ${funnel.checkout_starts || 0} → settled ${funnel.settled_orders || 0}`;
+    $("reportTransport").textContent =
+      `${money(sales.transport_fees_merchant_kes)} / ${money(sales.transport_fees_courier_kes)}`;
+    $("reportExchangeTopup").textContent = money(
+      sales.exchange_topup_revenue_kes,
+    );
+    $("reportAOV").textContent =
+      `${sales.paid_order_count || 0} · ${money(sales.average_order_value_kes)}`;
+    $("reportFunnel").textContent =
+      `Funnel views ${funnel.catalog_views || 0} → carts ${funnel.cart_adds || 0} → checkouts ${funnel.checkout_starts || 0} → settled ${funnel.settled_orders || 0}`;
     table(
       "reportsDailyRows",
       sales.daily || [],
@@ -855,7 +897,14 @@
   }
   function sectionFromPath() {
     const last = window.location.pathname.split("/").filter(Boolean).pop();
-    return ["counter", "exchanges", "inventory", "payments", "reports", "users"].includes(last)
+    return [
+      "counter",
+      "exchanges",
+      "inventory",
+      "payments",
+      "reports",
+      "users",
+    ].includes(last)
       ? last
       : "orders";
   }
@@ -917,7 +966,9 @@
         try {
           counterOrder = JSON.parse(savedCounterOrder);
           if (!Array.isArray(counterOrder.items)) {
-            const result = await api(`/orders/${encodeURIComponent(counterOrder.id)}`);
+            const result = await api(
+              `/orders/${encodeURIComponent(counterOrder.id)}`,
+            );
             counterOrder = result.order;
           }
           renderCounterProducts();
@@ -925,7 +976,10 @@
           counterState("Restoring the current M-Pesa payment status…");
           pollCounterPayment();
         } catch (error) {
-          counterState("Unable to restore the sale. Refresh to retry: " + error.message, "error");
+          counterState(
+            "Unable to restore the sale. Refresh to retry: " + error.message,
+            "error",
+          );
           guard();
         }
       }
@@ -1007,7 +1061,11 @@
       counterOrder = result.order;
       sessionStorage.setItem(
         "bliss.counter.order",
-        JSON.stringify({ id: result.order.id, items: result.order.items, totalKes: result.order.totalKes }),
+        JSON.stringify({
+          id: result.order.id,
+          items: result.order.items,
+          totalKes: result.order.totalKes,
+        }),
       );
       renderCounterProducts();
       renderCounterCart();
@@ -1016,7 +1074,11 @@
       $("counterRetry").hidden = true;
       pollCounterPayment();
     } catch (error) {
-      if (error.status === 400 || error.status === 409 || error.status === 422) {
+      if (
+        error.status === 400 ||
+        error.status === 409 ||
+        error.status === 422
+      ) {
         clearCounterCreateKey();
       }
       counterState(error.message, "error");
@@ -1049,7 +1111,11 @@
         result.warning ? "error" : "waiting",
       );
     } catch (error) {
-      if (error.status === 400 || error.status === 409 || error.status === 422) {
+      if (
+        error.status === 400 ||
+        error.status === 409 ||
+        error.status === 422
+      ) {
         clearCounterCreateKey();
       }
       counterState(error.message, "error");
@@ -1239,7 +1305,9 @@
     mutate(
       `/operations/exchanges/${encodeURIComponent(selectedExchange.id)}/inspect`,
       {
-        passed: Boolean($("exchangeInspectForm").querySelector('[name="passed"]').checked),
+        passed: Boolean(
+          $("exchangeInspectForm").querySelector('[name="passed"]').checked,
+        ),
         notes: data.notes,
       },
       "Exchange inspection recorded.",
@@ -1301,7 +1369,11 @@
         if (canManageInventory()) reads.push(loadInventory());
         if (section === "counter") reads.push(loadCounterCatalog());
         if (section === "payments") reads.push(loaders.payments());
-        if (counterOrder && $("counterNewSale").hidden && $("counterRetry").hidden) {
+        if (
+          counterOrder &&
+          $("counterNewSale").hidden &&
+          $("counterRetry").hidden
+        ) {
           stopCounterPolling();
           pollCounterPayment();
         }

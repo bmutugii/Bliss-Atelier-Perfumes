@@ -605,7 +605,9 @@ label {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .product-modal-close:hover {
@@ -725,7 +727,9 @@ label {
   overflow: hidden;
   border: 1px solid #514636;
   cursor: pointer;
-  transition: border-color 0.2s, outline 0.2s;
+  transition:
+    border-color 0.2s,
+    outline 0.2s;
   flex-shrink: 0;
   position: relative;
   background: #1c1813;
@@ -952,7 +956,9 @@ label {
 
 .site-monogram {
   color: #d8c4a1;
-  font: 500 1.85rem/1 "Playfair Display", serif;
+  font:
+    500 1.85rem/1 "Playfair Display",
+    serif;
   letter-spacing: -0.08em;
   padding-right: 0.15rem;
 }
@@ -963,7 +969,9 @@ label {
 }
 
 .site-brand-name {
-  font: 500 0.95rem/1.1 "Playfair Display", serif;
+  font:
+    500 0.95rem/1.1 "Playfair Display",
+    serif;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: #dec9a8;
@@ -1062,7 +1070,9 @@ label {
     border-color 0.2s ease;
 }
 
-.account-menu > summary::-webkit-details-marker { display: none; }
+.account-menu > summary::-webkit-details-marker {
+  display: none;
+}
 .account-menu > summary:hover,
 .account-menu[open] > summary {
   background: #514534;
@@ -1123,13 +1133,18 @@ label {
   text-transform: uppercase;
 }
 
-.editorial-eyebrow { color: #d8c4a1; }
+.editorial-eyebrow {
+  color: #d8c4a1;
+}
 
 .editorial-hero h1 {
   max-width: 14ch;
   margin: 0;
   color: #f7f3eb;
-  font: 500 clamp(2.4rem, 4.5vw, 3.8rem)/1.08 "Playfair Display", Georgia, serif;
+  font:
+    500 clamp(2.4rem, 4.5vw, 3.8rem)/1.08 "Playfair Display",
+    Georgia,
+    serif;
   letter-spacing: -0.02em;
 }
 
@@ -1164,7 +1179,10 @@ label {
   border-color: #e6d3b4;
 }
 
-.editorial-cta span { font-size: 1.1rem; line-height: 1; }
+.editorial-cta span {
+  font-size: 1.1rem;
+  line-height: 1;
+}
 
 .editorial-hero-image {
   position: relative;
@@ -1176,7 +1194,12 @@ label {
   position: absolute;
   inset: 0;
   content: "";
-  background: linear-gradient(90deg, #17130f 0%, rgba(23, 19, 15, 0.2) 25%, transparent 70%);
+  background: linear-gradient(
+    90deg,
+    #17130f 0%,
+    rgba(23, 19, 15, 0.2) 25%,
+    transparent 70%
+  );
   pointer-events: none;
 }
 
@@ -1194,7 +1217,9 @@ label {
   display: grid;
   place-items: center;
   color: rgba(216, 196, 161, 0.25);
-  font: 5rem "Playfair Display", serif;
+  font:
+    5rem "Playfair Display",
+    serif;
 }
 
 .collection-section {
@@ -1223,7 +1248,10 @@ label {
 .collection-heading h2 {
   margin: 0;
   color: #f7f3eb;
-  font: 500 clamp(1.8rem, 3.5vw, 2.5rem)/1.1 "Playfair Display", Georgia, serif;
+  font:
+    500 clamp(1.8rem, 3.5vw, 2.5rem)/1.1 "Playfair Display",
+    Georgia,
+    serif;
 }
 
 .collection-count {
@@ -1234,7 +1262,10 @@ label {
 
 .collection-filters {
   display: grid;
-  grid-template-columns: minmax(15rem, 1fr) minmax(9rem, 0.3fr) minmax(10rem, 0.34fr);
+  grid-template-columns: minmax(15rem, 1fr) minmax(9rem, 0.3fr) minmax(
+      10rem,
+      0.34fr
+    );
   gap: 0.75rem;
   margin-bottom: 2rem;
 }
@@ -1252,8 +1283,13 @@ label {
   color: #faf7f2;
 }
 
-.collection-search { padding: 0 0.9rem; }
-.collection-search svg { flex: 0 0 auto; color: #d8c4a1; }
+.collection-search {
+  padding: 0 0.9rem;
+}
+.collection-search svg {
+  flex: 0 0 auto;
+  color: #d8c4a1;
+}
 .collection-search input {
   width: 100%;
   min-width: 0;
@@ -1264,7 +1300,10 @@ label {
   font: inherit;
   font-size: 0.9rem;
 }
-.collection-search input::placeholder { color: #8e7f67; opacity: 1; }
+.collection-search input::placeholder {
+  color: #8e7f67;
+  opacity: 1;
+}
 .collection-search:focus-within {
   outline: 3px solid #e6c58b;
   outline-offset: 3px;
@@ -1282,7 +1321,9 @@ label {
   outline-offset: 3px;
 }
 
-.product-grid { gap: 1.25rem; }
+.product-grid {
+  gap: 1.25rem;
+}
 
 .collection-card {
   min-width: 0;
@@ -1335,7 +1376,11 @@ label {
   align-items: flex-end;
   justify-content: center;
   padding-bottom: 0.9rem;
-  background: linear-gradient(to top, rgba(20, 17, 13, 0.75) 0%, transparent 55%);
+  background: linear-gradient(
+    to top,
+    rgba(20, 17, 13, 0.75) 0%,
+    transparent 55%
+  );
   opacity: 0;
   transition: opacity 0.25s ease;
 }
@@ -1373,7 +1418,10 @@ label {
 .collection-card-name {
   margin: 0;
   color: #f7f3eb;
-  font: 500 clamp(1.15rem, 1.8vw, 1.35rem)/1.2 "Playfair Display", Georgia, serif;
+  font:
+    500 clamp(1.15rem, 1.8vw, 1.35rem)/1.2 "Playfair Display",
+    Georgia,
+    serif;
 }
 
 .collection-card-notes {
@@ -1473,60 +1521,176 @@ label {
 }
 
 @media (max-width: 760px) {
-  .site-header-inner { min-height: 66px; gap: 0.8rem; }
-  .site-brand-name { font-size: 0.85rem; letter-spacing: 0.08em; }
-  .site-brand-location { font-size: 0.58rem; }
-  .site-nav { gap: 0.5rem; }
-  .site-nav a { font-size: 0.78rem; padding: 0.45rem 0.7rem; }
-  .account-menu > summary, .site-cart { width: 40px; height: 40px; }
-  .editorial-hero { grid-template-columns: 1fr; }
-  .editorial-hero-copy { padding: 2.2rem 1.4rem 1.75rem; }
-  .editorial-hero h1 { max-width: 13ch; font-size: clamp(2.2rem, 9vw, 3.2rem); }
-  .editorial-intro { margin: 0.85rem 0 1.25rem; }
+  .site-header-inner {
+    min-height: 66px;
+    gap: 0.8rem;
+  }
+  .site-brand-name {
+    font-size: 0.85rem;
+    letter-spacing: 0.08em;
+  }
+  .site-brand-location {
+    font-size: 0.58rem;
+  }
+  .site-nav {
+    gap: 0.5rem;
+  }
+  .site-nav a {
+    font-size: 0.78rem;
+    padding: 0.45rem 0.7rem;
+  }
+  .account-menu > summary,
+  .site-cart {
+    width: 40px;
+    height: 40px;
+  }
+  .editorial-hero {
+    grid-template-columns: 1fr;
+  }
+  .editorial-hero-copy {
+    padding: 2.2rem 1.4rem 1.75rem;
+  }
+  .editorial-hero h1 {
+    max-width: 13ch;
+    font-size: clamp(2.2rem, 9vw, 3.2rem);
+  }
+  .editorial-intro {
+    margin: 0.85rem 0 1.25rem;
+  }
   .editorial-hero-image,
-  .editorial-hero-image img { min-height: 260px; max-height: 340px; }
-  .editorial-hero-image::after { background: linear-gradient(180deg, #17130f 0%, transparent 28%); }
-  .collection-heading { align-items: start; flex-direction: column; }
-  .collection-filters { grid-template-columns: 1fr 1fr; }
-  .collection-search { grid-column: 1 / -1; }
+  .editorial-hero-image img {
+    min-height: 260px;
+    max-height: 340px;
+  }
+  .editorial-hero-image::after {
+    background: linear-gradient(180deg, #17130f 0%, transparent 28%);
+  }
+  .collection-heading {
+    align-items: start;
+    flex-direction: column;
+  }
+  .collection-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .collection-search {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 520px) {
-  .site-header-inner { min-height: 60px; gap: 0.5rem; padding-inline: 0.75rem; }
-  .site-brand { flex: 1 1 auto; gap: 0.5rem; }
-  .site-brand-copy { min-width: 0; }
-  .site-monogram { font-size: 1.6rem; }
-  .site-brand-name { max-width: clamp(6.5rem, 39vw, 10.5rem); overflow: hidden; font-size: 0.72rem; letter-spacing: 0.06em; text-overflow: ellipsis; white-space: nowrap; }
-  .site-brand-location { font-size: 0.52rem; letter-spacing: 0.13em; }
-  .site-nav { display: none; }
-  .account-menu > summary, .site-cart { width: 38px; height: 38px; }
+  .site-header-inner {
+    min-height: 60px;
+    gap: 0.5rem;
+    padding-inline: 0.75rem;
+  }
+  .site-brand {
+    flex: 1 1 auto;
+    gap: 0.5rem;
+  }
+  .site-brand-copy {
+    min-width: 0;
+  }
+  .site-monogram {
+    font-size: 1.6rem;
+  }
+  .site-brand-name {
+    max-width: clamp(6.5rem, 39vw, 10.5rem);
+    overflow: hidden;
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .site-brand-location {
+    font-size: 0.52rem;
+    letter-spacing: 0.13em;
+  }
+  .site-nav {
+    display: none;
+  }
+  .account-menu > summary,
+  .site-cart {
+    width: 38px;
+    height: 38px;
+  }
   .editorial-hero-image,
-  .editorial-hero-image img { min-height: 220px; max-height: 270px; }
-  .collection-section { padding: 1.5rem 0.8rem 3rem; }
-  .collection-filters { gap: 0.5rem; }
-  .collection-filters select { padding: 0 0.5rem; font-size: 0.78rem; }
-  .product-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-  .product-card-img { aspect-ratio: 1.35 / 1; }
-  .collection-card-content { padding: 1.1rem; }
-  .collection-card-category { font-size: 0.65rem; letter-spacing: 0.1em; }
-  .collection-card-name { font-size: 1.2rem; }
-  .collection-card-notes { font-size: 0.82rem; }
-  .collection-card-price-wrap { text-align: left; margin-top: 0.55rem; }
-  .collection-card-price { font-size: 0.98rem; }
-  .collection-card-actions { padding-top: 0.85rem; }
-  .collection-add, .collection-whatsapp { flex: 1 1 8rem; min-height: 42px; font-size: 0.8rem; }
+  .editorial-hero-image img {
+    min-height: 220px;
+    max-height: 270px;
+  }
+  .collection-section {
+    padding: 1.5rem 0.8rem 3rem;
+  }
+  .collection-filters {
+    gap: 0.5rem;
+  }
+  .collection-filters select {
+    padding: 0 0.5rem;
+    font-size: 0.78rem;
+  }
+  .product-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .product-card-img {
+    aspect-ratio: 1.35 / 1;
+  }
+  .collection-card-content {
+    padding: 1.1rem;
+  }
+  .collection-card-category {
+    font-size: 0.65rem;
+    letter-spacing: 0.1em;
+  }
+  .collection-card-name {
+    font-size: 1.2rem;
+  }
+  .collection-card-notes {
+    font-size: 0.82rem;
+  }
+  .collection-card-price-wrap {
+    text-align: left;
+    margin-top: 0.55rem;
+  }
+  .collection-card-price {
+    font-size: 0.98rem;
+  }
+  .collection-card-actions {
+    padding-top: 0.85rem;
+  }
+  .collection-add,
+  .collection-whatsapp {
+    flex: 1 1 8rem;
+    min-height: 42px;
+    font-size: 0.8rem;
+  }
 }
 
 @media (max-width: 360px) {
-  .site-header-inner { padding-inline: 0.55rem; }
-  .site-brand-name { max-width: 6.7rem; font-size: 0.66rem; }
-  .site-brand-location { font-size: 0.48rem; }
-  .site-monogram { font-size: 1.45rem; }
-  .account-menu > summary, .site-cart { width: 36px; height: 36px; }
+  .site-header-inner {
+    padding-inline: 0.55rem;
+  }
+  .site-brand-name {
+    max-width: 6.7rem;
+    font-size: 0.66rem;
+  }
+  .site-brand-location {
+    font-size: 0.48rem;
+  }
+  .site-monogram {
+    font-size: 1.45rem;
+  }
+  .account-menu > summary,
+  .site-cart {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
@@ -1593,7 +1757,10 @@ label {
   color: #f7f3eb;
   cursor: pointer;
   text-decoration: none;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .site-wishlist:hover {
@@ -1624,7 +1791,11 @@ body:has(.landing-main) .site-wishlist:hover {
   background: transparent;
   color: #e6cfa9;
   cursor: pointer;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.15s ease;
 }
 
 .wishlist-toggle-btn:hover {
@@ -1647,7 +1818,11 @@ body:has(.landing-main) .site-wishlist:hover {
   background: linear-gradient(180deg, #fff8ef 0%, #f5e9dd 100%);
   color: #482510;
   padding: 2.5rem 1.25rem 4rem;
-  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+  font-family:
+    "Manrope",
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
 
 .wishlist-shell {
@@ -1712,7 +1887,9 @@ body:has(.landing-main) .site-wishlist:hover {
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.2s ease, opacity 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .wishlist-clear-btn:hover:not(:disabled) {
@@ -1846,7 +2023,9 @@ body:has(.landing-main) .site-wishlist:hover {
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.2s ease, opacity 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .wishlist-move-btn:hover:not(:disabled) {
@@ -1938,7 +2117,10 @@ body:has(.landing-main) .site-wishlist:hover {
   font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .collection-pagination-btn:hover:not(:disabled) {
@@ -1968,7 +2150,11 @@ body:has(.landing-main) .site-wishlist:hover {
   background: linear-gradient(180deg, #fff8ef 0%, #f5e9dd 100%);
   color: #482510;
   padding: 2.5rem 1.25rem 4rem;
-  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+  font-family:
+    "Manrope",
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
 
 .account-shell {
@@ -2051,7 +2237,9 @@ body:has(.landing-main) .site-wishlist:hover {
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .account-secondary-btn:hover {
@@ -2075,7 +2263,10 @@ body:has(.landing-main) .site-wishlist:hover {
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .account-tab.is-active {
@@ -2331,7 +2522,11 @@ body:has(.landing-main) .site-wishlist:hover {
   background: linear-gradient(180deg, #fff8ef 0%, #f5e9dd 100%);
   color: #482510;
   padding: 2.5rem 1.25rem 4rem;
-  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+  font-family:
+    "Manrope",
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
 
 .order-flow-shell {
@@ -2423,7 +2618,9 @@ body:has(.landing-main) .site-wishlist:hover {
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .order-secondary-btn:hover {
@@ -2698,7 +2895,11 @@ body:has(.landing-main) .site-wishlist:hover {
   border: 1px solid #d9ac54;
   box-shadow: 0 16px 40px rgba(72, 37, 16, 0.22);
   color: #482510;
-  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+  font-family:
+    "Manrope",
+    system-ui,
+    -apple-system,
+    sans-serif;
 }
 
 .signin-prompt-close {

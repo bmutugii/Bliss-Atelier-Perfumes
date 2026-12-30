@@ -475,7 +475,9 @@ async function offered(f) {
       await h.page.waitForURL("**/order/ord-fixture");
       assert.notEqual(h.state.creates[0].key, h.state.creates[1].key);
       assert.match(h.state.creates[1].body, /Edited after stock conflict/);
-      assert.ok(h.state.funnelEvents.some((e) => e.event_type === "checkout_start"));
+      assert.ok(
+        h.state.funnelEvents.some((e) => e.event_type === "checkout_start"),
+      );
       assert.deepEqual(h.errors, []);
       await h.context.close();
       console.log("PASS shopper browser:", engine);
@@ -484,7 +486,10 @@ async function offered(f) {
         console.error(
           "Browser state:",
           await lastPage.url(),
-            await lastPage.locator("#checkoutMessage").textContent({ timeout: 1000 }).catch(() => "Checkout message unavailable"),
+          await lastPage
+            .locator("#checkoutMessage")
+            .textContent({ timeout: 1000 })
+            .catch(() => "Checkout message unavailable"),
         );
         await lastPage.screenshot({
           path: path.join(artifacts, engine + "-failure.png"),

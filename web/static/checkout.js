@@ -195,7 +195,10 @@
         persist();
         if (active.id && active.token) {
           try {
-            sessionStorage.setItem("bliss_order_token_" + active.id, active.token);
+            sessionStorage.setItem(
+              "bliss_order_token_" + active.id,
+              active.token,
+            );
           } catch {}
         }
         localStorage.removeItem("bliss_active_order");

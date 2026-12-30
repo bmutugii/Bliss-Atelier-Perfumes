@@ -405,7 +405,10 @@ test("page scripts (app.js, cart.js, checkout.js) execute cleanly after shared.j
 
 test("wishlist persistence, toggle, and moveToCart honor catalog freshness", () => {
   const sharedCode = fs.readFileSync(__dirname + "/static/shared.js", "utf8");
-  const wishlistCode = fs.readFileSync(__dirname + "/static/wishlist.js", "utf8");
+  const wishlistCode = fs.readFileSync(
+    __dirname + "/static/wishlist.js",
+    "utf8",
+  );
   const storage = {};
   const sampleCatalog = [
     {
@@ -482,7 +485,10 @@ test("wishlist persistence, toggle, and moveToCart honor catalog freshness", () 
         }
       },
       Date,
-      fetch: async () => ({ ok: true, json: async () => ({ products: sampleCatalog }) }),
+      fetch: async () => ({
+        ok: true,
+        json: async () => ({ products: sampleCatalog }),
+      }),
       console,
     });
   }
@@ -600,19 +606,15 @@ test("out-of-stock products can be added to cart and trigger restock notificatio
   vm.runInContext('addToCart("p2")', ctx);
   assert.strictEqual(vm.runInContext("cart.p2", ctx), 1);
   assert.strictEqual(vm.runInContext("cartAvailable()", ctx), false);
-  assert.deepStrictEqual(
-    JSON.parse(storage.bliss_restock_watch || "[]"),
-    ["p2"],
-  );
+  assert.deepStrictEqual(JSON.parse(storage.bliss_restock_watch || "[]"), [
+    "p2",
+  ]);
 
   vm.runInContext("PRODUCTS[0].available = true; PRODUCTS[0].stock = 5;", ctx);
   const notified = vm.runInContext("notifyRestockedProducts()", ctx);
   assert.strictEqual(notified.length, 1);
   assert.strictEqual(vm.runInContext("cartAvailable()", ctx), true);
-  assert.deepStrictEqual(
-    JSON.parse(storage.bliss_restock_watch || "[]"),
-    [],
-  );
+  assert.deepStrictEqual(JSON.parse(storage.bliss_restock_watch || "[]"), []);
   assert.strictEqual(sentNotifications.length, 1);
   assert.ok(dispatched.some((e) => e.type === "restockAvailable"));
 });
@@ -643,8 +645,14 @@ test("account.js manages scoped delivery addresses and preferences cleanly", () 
 
   assert.doesNotThrow(() => vm.runInContext(accountCode, ctx));
 
-  assert.strictEqual(vm.runInContext('getAccountStorageScope(null)', ctx), "guest");
-  assert.strictEqual(vm.runInContext('getAccountStorageScope({ id: "usr_1" })', ctx), "usr_1");
+  assert.strictEqual(
+    vm.runInContext("getAccountStorageScope(null)", ctx),
+    "guest",
+  );
+  assert.strictEqual(
+    vm.runInContext('getAccountStorageScope({ id: "usr_1" })', ctx),
+    "usr_1",
+  );
 
   vm.runInContext(
     'saveAddress({ id: "a1", label: "Home", recipient: "Amina", phone: "0712345678", area: "Nyali" }, "usr_1")',
@@ -724,10 +732,7 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
     __dirname + "/static/order-tracking.js",
     "utf8",
   );
-  const shopperCode = fs.readFileSync(
-    __dirname + "/static/shopper.js",
-    "utf8",
-  );
+  const shopperCode = fs.readFileSync(__dirname + "/static/shopper.js", "utf8");
 
   const confirmCtx = vm.createContext({
     document: { addEventListener: () => {} },
@@ -765,7 +770,7 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
     "REF99",
   );
   const confirmTotals = vm.runInContext(
-    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+    "computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })",
     confirmCtx,
   );
   assert.deepStrictEqual(JSON.parse(JSON.stringify(confirmTotals)), {
@@ -774,7 +779,7 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
     grandTotal: 2850,
   });
   const courierTotals = vm.runInContext(
-    'computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+    "computeConfirmationTotals({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })",
     confirmCtx,
   );
   assert.deepStrictEqual(JSON.parse(JSON.stringify(courierTotals)), {
@@ -811,14 +816,14 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
   assert.ok(deliveryPendingSteps[1].note.includes("KES 350"));
   assert.strictEqual(
     vm.runInContext(
-      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })',
+      "computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 350 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 350, payable_merchant_kes: 2850, customer_direct_kes: 0 } })",
       trackCtx,
     ),
     2850,
   );
   assert.strictEqual(
     vm.runInContext(
-      'computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })',
+      "computeTrackingTotal({ total_kes: 2500, delivery_quote: { amount_kes: 400 }, payable_breakdown: { items_subtotal_kes: 2500, transport_fee_kes: 400, payable_merchant_kes: 2500, customer_direct_kes: 400 } })",
       trackCtx,
     ),
     2900,
@@ -891,7 +896,10 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
     ),
     false,
   );
-  vm.runInContext(`window.BlissShopper.dismissSignInPrompt(${now})`, shopperCtx);
+  vm.runInContext(
+    `window.BlissShopper.dismissSignInPrompt(${now})`,
+    shopperCtx,
+  );
   assert.strictEqual(
     vm.runInContext(
       `window.BlissShopper.shouldShowSignInPrompt(null, "/", ${now + 2 * 24 * 60 * 60 * 1000})`,
@@ -959,7 +967,10 @@ test("cart hides guest restock email form when email delivery is disabled and sh
     Date,
     fetch: async (url) => {
       if (url === "/api/alerts/capabilities") {
-        return { ok: true, json: async () => ({ email_enabled: emailEnabled }) };
+        return {
+          ok: true,
+          json: async () => ({ email_enabled: emailEnabled }),
+        };
       }
       return { ok: true, json: async () => ({ products: [] }) };
     },
@@ -1032,12 +1043,21 @@ test("cart hides guest restock email form when email delivery is disabled and sh
   vm.runInContext(sharedCode, errCtx);
   vm.runInContext(cartCode, errCtx);
   await vm.runInContext("syncAccountAlertSubscriptions()", errCtx);
-  assert.match(errCtx.document.getElementById("cartItems").innerHTML, /data-account-restock-sub="p2"/);
-  assert.doesNotMatch(errCtx.document.getElementById("cartItems").innerHTML, /restock alert active/i);
+  assert.match(
+    errCtx.document.getElementById("cartItems").innerHTML,
+    /data-account-restock-sub="p2"/,
+  );
+  assert.doesNotMatch(
+    errCtx.document.getElementById("cartItems").innerHTML,
+    /restock alert active/i,
+  );
 
   errCtx.window.BlissShopper = null;
   await vm.runInContext("loadAlertCapabilities()", errCtx);
-  assert.match(errCtx.document.getElementById("cartItems").innerHTML, /data-retry-alert-caps/);
+  assert.match(
+    errCtx.document.getElementById("cartItems").innerHTML,
+    /data-retry-alert-caps/,
+  );
 
   const savedErrStorage = { cart: JSON.stringify({ p2: 1 }) };
   const savedErrCtx = vm.createContext({
@@ -1091,6 +1111,12 @@ test("cart hides guest restock email form when email delivery is disabled and sh
     savedErrCtx,
   );
   await vm.runInContext("loadAlertCapabilities()", savedErrCtx);
-  assert.match(savedErrCtx.document.getElementById("cartItems").innerHTML, /data-restock-cancel="p2"/);
-  assert.doesNotMatch(savedErrCtx.document.getElementById("cartItems").innerHTML, /data-retry-alert-caps/);
+  assert.match(
+    savedErrCtx.document.getElementById("cartItems").innerHTML,
+    /data-restock-cancel="p2"/,
+  );
+  assert.doesNotMatch(
+    savedErrCtx.document.getElementById("cartItems").innerHTML,
+    /data-retry-alert-caps/,
+  );
 });

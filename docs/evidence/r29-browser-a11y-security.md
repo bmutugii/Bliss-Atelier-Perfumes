@@ -12,6 +12,7 @@
 ## 1. Automated Verification Summary
 
 ### 1.1 Go Security, Auth, Web, and HTTP API Tests
+
 Executed via `scripts/Test-BrowserAndSecurityAcceptance.ps1`:
 
 - `internal/httpapi` — `ok` (`1.435s`)
@@ -20,6 +21,7 @@ Executed via `scripts/Test-BrowserAndSecurityAcceptance.ps1`:
 - `cmd/web` — `ok` (`0.371s`)
 
 ### 1.2 Browser Matrix, Accessibility & Customer/Ops Journeys
+
 Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSecurityAcceptance.ps1`):
 
 - **Admin & RBAC Browser Suite (`web/admin.browser.cjs`):**
@@ -42,6 +44,7 @@ Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSe
     - Staff `exchange` UI lifecycle (`create`, `inspect`, `approve`, `complete`) and role boundaries (`owner`, `employee`, `permitted-employee`, `customer`) → verified in `web/admin.browser.cjs` (executed by `scripts/Test-BrowserAndSecurityAcceptance.ps1`)
 
 ### 1.3 Accessibility Fix Applied During R29 Audit
+
 - **[web/static/cart.js](../../web/static/cart.js):** Added explicit `aria-label` attributes (`Decrease quantity for <product>`, `Quantity for <product>`, `Increase quantity for <product>`) to `/cart` quantity `<input>` and `−`/`+` buttons after the Playwright accessibility audit flagged unlabeled interactive controls.
 
 ---
@@ -50,19 +53,19 @@ Executed against a locally compiled `cmd/web` server (`scripts/Test-BrowserAndSe
 
 Target: `http://129.151.166.196` (OCI `VM.Standard.E2.1.Micro`, `af-johannesburg-1`, non-destructive read/probe requests only; no state-mutating requests sent against staging).
 
-| Check | Observed Result |
-| --- | --- |
-| `X-Content-Type-Options` | `nosniff` |
-| `X-Frame-Options` | `DENY` |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` |
-| `GET /` | `200` |
-| `GET /api/products/1` | `404` (staging catalog unseeded) |
-| `GET /api/products/999999` | `404` |
-| `GET /api/admin/users` (unauthenticated) | `401` |
-| `GET /api/ops/orders` (unauthenticated) | `401` |
-| `GET /api/ops/exchanges` (unauthenticated) | `401` |
-| `GET /api/orders/1` (unauthenticated) | `401` |
-| `POST /api/orders` (invalid JSON `{}`) | `400` |
+| Check                                      | Observed Result                   |
+| ------------------------------------------ | --------------------------------- |
+| `X-Content-Type-Options`                   | `nosniff`                         |
+| `X-Frame-Options`                          | `DENY`                            |
+| `Referrer-Policy`                          | `strict-origin-when-cross-origin` |
+| `GET /`                                    | `200`                             |
+| `GET /api/products/1`                      | `404` (staging catalog unseeded)  |
+| `GET /api/products/999999`                 | `404`                             |
+| `GET /api/admin/users` (unauthenticated)   | `401`                             |
+| `GET /api/ops/orders` (unauthenticated)    | `401`                             |
+| `GET /api/ops/exchanges` (unauthenticated) | `401`                             |
+| `GET /api/orders/1` (unauthenticated)      | `401`                             |
+| `POST /api/orders` (invalid JSON `{}`)     | `400`                             |
 
 ---
 

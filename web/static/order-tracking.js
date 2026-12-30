@@ -18,7 +18,8 @@ function buildOrderTimeline(order, status) {
   const quoteAmount =
     quote && Number.isFinite(quote.amount_kes) ? quote.amount_kes : 0;
   const isPaid = paymentState === "PAID";
-  const isExpired = Boolean(status && status.isExpired) || paymentState === "EXPIRED";
+  const isExpired =
+    Boolean(status && status.isExpired) || paymentState === "EXPIRED";
 
   let quoteStepState = "pending";
   let quoteStepNote = "Awaiting Mombasa Atelier courier quote.";
@@ -174,7 +175,8 @@ if (typeof document !== "undefined") {
       const trimmed = String(orderId || "").trim();
       if (!trimmed) {
         resultEl.hidden = true;
-        statusEl.textContent = "Enter an order reference ID to track its status.";
+        statusEl.textContent =
+          "Enter an order reference ID to track its status.";
         return;
       }
 
@@ -304,7 +306,9 @@ if (typeof document !== "undefined") {
       }
       try {
         const data = await shop.request("/account/orders");
-        const orders = Array.isArray(data.orders) ? data.orders.slice(0, 6) : [];
+        const orders = Array.isArray(data.orders)
+          ? data.orders.slice(0, 6)
+          : [];
         if (orders.length === 0) {
           wrap.hidden = true;
           return;

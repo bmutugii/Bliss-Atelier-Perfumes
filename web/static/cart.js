@@ -15,7 +15,9 @@ const GUEST_RESTOCK_TOKENS_KEY = "bliss_guest_restock_tokens";
 
 function loadGuestRestockTokens() {
   try {
-    const raw = JSON.parse(localStorage.getItem(GUEST_RESTOCK_TOKENS_KEY) || "{}");
+    const raw = JSON.parse(
+      localStorage.getItem(GUEST_RESTOCK_TOKENS_KEY) || "{}",
+    );
     if (!raw || Array.isArray(raw) || typeof raw !== "object") return {};
     return raw;
   } catch {
@@ -73,7 +75,8 @@ async function syncAccountAlertSubscriptions() {
   try {
     const data = await shop.request("/account/alerts");
     const currentUserId =
-      (typeof window !== "undefined" ? window.BlissShopper?.user?.id : "") || "";
+      (typeof window !== "undefined" ? window.BlissShopper?.user?.id : "") ||
+      "";
     if (seq !== accountAlertsSeq || currentUserId !== userId) {
       return accountAlertsState;
     }
@@ -91,7 +94,8 @@ async function syncAccountAlertSubscriptions() {
     };
   } catch {
     const currentUserId =
-      (typeof window !== "undefined" ? window.BlissShopper?.user?.id : "") || "";
+      (typeof window !== "undefined" ? window.BlissShopper?.user?.id : "") ||
+      "";
     if (seq !== accountAlertsSeq || currentUserId !== userId) {
       return accountAlertsState;
     }
@@ -356,7 +360,11 @@ function renderCart() {
       const statusEl = btn.parentElement?.querySelector(
         "[data-restock-cancel-status]",
       );
-      if (!saved?.subscriptionId || !saved?.token || typeof cancelGuestRestockAlert !== "function") {
+      if (
+        !saved?.subscriptionId ||
+        !saved?.token ||
+        typeof cancelGuestRestockAlert !== "function"
+      ) {
         saveGuestRestockToken(id, null);
         renderCart();
         return;
