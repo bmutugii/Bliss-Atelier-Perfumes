@@ -275,6 +275,9 @@ func Load(get func(string) string) (Config, error) {
 	}
 	c.SMTPFrom = strings.TrimSpace(get("GO_SMTP_FROM"))
 	c.AlertsTokenSecret = strings.TrimSpace(get("GO_ALERTS_TOKEN_SECRET"))
+	if c.SMTPHost != "" && c.PublicSiteURL == "" {
+		return Config{}, errors.New("GO_PUBLIC_SITE_URL is required when GO_SMTP_HOST is set")
+	}
 
 	if c.DatabaseURL != "" {
 		u, e := url.Parse(c.DatabaseURL)
