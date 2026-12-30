@@ -32,10 +32,10 @@ func RuntimeReady(ctx context.Context, pool *pgxpool.Pool) error {
 		return errors.New("schema unavailable")
 	}
 	expected := map[string]json.RawMessage{}
-	if json.Unmarshal([]byte(read("schema-v17.json")), &expected) != nil {
+	if json.Unmarshal([]byte(read("schema-v19.json")), &expected) != nil {
 		return errors.New("schema unavailable")
 	}
-	for _, name := range []string{"Order", "MpesaTransaction", "bliss_schema_migrations", "catalog_settings", "catalog_product", "stock_control", "stock_batch", "stock_entry", "stock_approval", "order_item", "stock_reservation", "stock_reservation_item", "order_fulfillment", "delivery_quote", "guest_order_access", "idempotency_key", "payment_attempt", "outbox_event", "inbox_message", "payment_exception", "payment_audit_ledger", "app_user", "login_transaction", "user_session", "admin_audit_log", "order_assignment", "exchange_request", "exchange_item", "analytics_funnel_event", "analytics_consumer_dedup", "analytics_consumer_checkpoint", "analytics_order_fact", "analytics_exchange_fact", "analytics_payment_correction_fact"} {
+	for _, name := range []string{"Order", "MpesaTransaction", "bliss_schema_migrations", "catalog_settings", "catalog_product", "stock_control", "stock_batch", "stock_entry", "stock_approval", "order_item", "stock_reservation", "stock_reservation_item", "order_fulfillment", "delivery_quote", "guest_order_access", "idempotency_key", "payment_attempt", "outbox_event", "inbox_message", "payment_exception", "payment_audit_ledger", "app_user", "login_transaction", "user_session", "admin_audit_log", "order_assignment", "exchange_request", "exchange_item", "analytics_funnel_event", "analytics_consumer_dedup", "analytics_consumer_checkpoint", "analytics_order_fact", "analytics_exchange_fact", "analytics_payment_correction_fact", "restock_subscription", "customer_notification"} {
 		if !sameJSON(actual[name], expected[name]) {
 			return errors.New("schema unavailable")
 		}
@@ -49,7 +49,7 @@ func RuntimeReady(ctx context.Context, pool *pgxpool.Pool) error {
 	if tx.QueryRow(ctx, `SELECT bliss_ops.schema_ready() AND bool_and(
  has_table_privilege(name,'SELECT') AND has_table_privilege(name,'INSERT') AND
  has_table_privilege(name,'UPDATE') AND has_table_privilege(name,'DELETE'))
- FROM unnest(ARRAY['public."Order"','public."MpesaTransaction"','public.order_item','public.stock_reservation','public.stock_reservation_item','public.order_fulfillment','public.delivery_quote','public.guest_order_access','public.idempotency_key','public.payment_attempt','public.outbox_event','public.inbox_message','public.payment_exception','public.payment_audit_ledger','public.login_transaction','public.user_session','public.order_assignment']) AS tables(name)`).Scan(&ready) != nil || !ready {
+ FROM unnest(ARRAY['public."Order"','public."MpesaTransaction"','public.order_item','public.stock_reservation','public.stock_reservation_item','public.order_fulfillment','public.delivery_quote','public.guest_order_access','public.idempotency_key','public.payment_attempt','public.outbox_event','public.inbox_message','public.payment_exception','public.payment_audit_ledger','public.login_transaction','public.user_session','public.order_assignment','public.restock_subscription','public.customer_notification']) AS tables(name)`).Scan(&ready) != nil || !ready {
 		return errors.New("schema unavailable")
 	}
 	var appUserReady bool
@@ -120,7 +120,9 @@ func ensureRuntimeGrants(ctx context.Context, tx pgx.Tx) error {
     public.analytics_consumer_checkpoint,
     public.analytics_order_fact,
     public.analytics_exchange_fact,
-    public.analytics_payment_correction_fact
+    public.analytics_payment_correction_fact,
+    public.restock_subscription,
+    public.customer_notification
    TO bliss_runtime;
    GRANT SELECT, INSERT, UPDATE ON
     public.app_user,

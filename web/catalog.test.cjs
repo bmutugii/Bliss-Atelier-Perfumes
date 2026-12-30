@@ -88,6 +88,7 @@ test("database prices load, failures preserve products while gating purchases, s
     setTimeout: () => {},
     setInterval: () => {},
     AbortSignal,
+    URLSearchParams,
     Event: class {
       constructor(t) {
         this.type = t;
@@ -201,6 +202,7 @@ test("SSR products preserved during API refresh failure while gating purchases a
     setTimeout: () => {},
     setInterval: () => {},
     AbortSignal,
+    URLSearchParams,
     Event: class {
       constructor(t) {
         this.type = t;
@@ -904,4 +906,191 @@ test("order confirmation, tracking timeline, and 3-day dismissible sign-in promp
     ),
     true,
   );
+});
+
+test("cart hides guest restock email form when email delivery is disabled and shows cancel button when saved", async () => {
+  const sharedCode = fs.readFileSync(__dirname + "/static/shared.js", "utf8");
+  const cartCode = fs.readFileSync(__dirname + "/static/cart.js", "utf8");
+  const storage = { cart: JSON.stringify({ p2: 1 }) };
+  let emailEnabled = false;
+
+  const dom = createMockDOM([
+    {
+      id: "p2",
+      name: "Velvet Oud",
+      category: "Oriental",
+      gender: "Unisex",
+      size: "30 ml",
+      notes: "Oud, Rose",
+      description: "Rich oud",
+      priceKes: 2500,
+      available: false,
+      stock: 0,
+      images: ["img/velvet%20oud.jpeg"],
+    },
+  ]);
+
+  const ctx = vm.createContext({
+    document: dom,
+    window: {
+      location: { href: "" },
+      addEventListener: () => {},
+      scrollTo: () => {},
+      scrollY: 0,
+    },
+    localStorage: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => {
+        storage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete storage[k];
+      },
+    },
+    setTimeout: () => {},
+    setInterval: () => {},
+    AbortSignal,
+    URLSearchParams,
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    Date,
+    fetch: async (url) => {
+      if (url === "/api/alerts/capabilities") {
+        return { ok: true, json: async () => ({ email_enabled: emailEnabled }) };
+      }
+      return { ok: true, json: async () => ({ products: [] }) };
+    },
+    console,
+  });
+
+  vm.runInContext(sharedCode, ctx);
+  vm.runInContext(cartCode, ctx);
+  await vm.runInContext("loadAlertCapabilities()", ctx);
+
+  const cartItemsEl = dom.getElementById("cartItems");
+  assert.doesNotMatch(cartItemsEl.innerHTML, /data-restock-form/);
+  assert.match(cartItemsEl.innerHTML, /sign in with Google/i);
+
+  emailEnabled = true;
+  await vm.runInContext("loadAlertCapabilities()", ctx);
+  assert.match(cartItemsEl.innerHTML, /data-restock-form="p2"/);
+
+  vm.runInContext(
+    'saveGuestRestockToken("p2", { subscriptionId: "sub_1", token: "tok_1", email: "guest@example.com" }); renderCart();',
+    ctx,
+  );
+  assert.match(cartItemsEl.innerHTML, /data-restock-cancel="p2"/);
+  assert.match(cartItemsEl.innerHTML, /guest@example\.com/);
+
+  const errCtx = vm.createContext({
+    document: createMockDOM([
+      {
+        id: "p2",
+        name: "Velvet Oud",
+        category: "Oriental",
+        gender: "Unisex",
+        size: "30 ml",
+        notes: "Oud, Rose",
+        description: "Rich oud",
+        priceKes: 2500,
+        available: false,
+        stock: 0,
+        images: ["img/velvet%20oud.jpeg"],
+      },
+    ]),
+    window: {
+      location: { href: "" },
+      addEventListener: () => {},
+      scrollTo: () => {},
+      scrollY: 0,
+      BlissShopper: {
+        user: { id: "usr_1", email: "shopper@example.com" },
+        request: async () => ({ subscriptions: [] }),
+      },
+    },
+    localStorage: {
+      getItem: (k) => (k === "cart" ? JSON.stringify({ p2: 1 }) : null),
+      setItem: () => {},
+      removeItem: () => {},
+    },
+    setTimeout: () => {},
+    setInterval: () => {},
+    AbortSignal,
+    URLSearchParams,
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    Date,
+    fetch: async () => ({ ok: false, status: 503 }),
+    console,
+  });
+  vm.runInContext(sharedCode, errCtx);
+  vm.runInContext(cartCode, errCtx);
+  await vm.runInContext("syncAccountAlertSubscriptions()", errCtx);
+  assert.match(errCtx.document.getElementById("cartItems").innerHTML, /data-account-restock-sub="p2"/);
+  assert.doesNotMatch(errCtx.document.getElementById("cartItems").innerHTML, /restock alert active/i);
+
+  errCtx.window.BlissShopper = null;
+  await vm.runInContext("loadAlertCapabilities()", errCtx);
+  assert.match(errCtx.document.getElementById("cartItems").innerHTML, /data-retry-alert-caps/);
+
+  const savedErrStorage = { cart: JSON.stringify({ p2: 1 }) };
+  const savedErrCtx = vm.createContext({
+    document: createMockDOM([
+      {
+        id: "p2",
+        name: "Velvet Oud",
+        category: "Oriental",
+        gender: "Unisex",
+        size: "30 ml",
+        notes: "Oud, Rose",
+        description: "Rich oud",
+        priceKes: 2500,
+        available: false,
+        stock: 0,
+        images: ["img/velvet%20oud.jpeg"],
+      },
+    ]),
+    window: {
+      location: { href: "" },
+      addEventListener: () => {},
+      scrollTo: () => {},
+      scrollY: 0,
+    },
+    localStorage: {
+      getItem: (k) => (k in savedErrStorage ? savedErrStorage[k] : null),
+      setItem: (k, v) => {
+        savedErrStorage[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete savedErrStorage[k];
+      },
+    },
+    setTimeout: () => {},
+    setInterval: () => {},
+    AbortSignal,
+    URLSearchParams,
+    Event: class {
+      constructor(t) {
+        this.type = t;
+      }
+    },
+    Date,
+    fetch: async () => ({ ok: false, status: 503 }),
+    console,
+  });
+  vm.runInContext(sharedCode, savedErrCtx);
+  vm.runInContext(cartCode, savedErrCtx);
+  vm.runInContext(
+    'saveGuestRestockToken("p2", { subscriptionId: "sub_1", token: "tok_1", email: "guest@example.com" });',
+    savedErrCtx,
+  );
+  await vm.runInContext("loadAlertCapabilities()", savedErrCtx);
+  assert.match(savedErrCtx.document.getElementById("cartItems").innerHTML, /data-restock-cancel="p2"/);
+  assert.doesNotMatch(savedErrCtx.document.getElementById("cartItems").innerHTML, /data-retry-alert-caps/);
 });

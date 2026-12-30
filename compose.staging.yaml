@@ -81,6 +81,12 @@ services:
       GO_NCBA_IPN_USERNAME: ${GO_NCBA_IPN_USERNAME:-}
       GO_NCBA_IPN_PASSWORD: ${GO_NCBA_IPN_PASSWORD:-}
       GO_NCBA_IPN_SECRET_KEY: ${GO_NCBA_IPN_SECRET_KEY:-}
+      GO_SMTP_HOST: ${GO_SMTP_HOST:-}
+      GO_SMTP_PORT: ${GO_SMTP_PORT:-587}
+      GO_SMTP_USERNAME: ${GO_SMTP_USERNAME:-}
+      GO_SMTP_PASSWORD: ${GO_SMTP_PASSWORD:-}
+      GO_SMTP_FROM: ${GO_SMTP_FROM:-}
+      GO_ALERTS_TOKEN_SECRET: ${GO_ALERTS_TOKEN_SECRET:-}
     secrets: [runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -109,7 +115,7 @@ services:
     depends_on:
       app: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/api/health/live"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 3s
       timeout: 4s
       retries: 15

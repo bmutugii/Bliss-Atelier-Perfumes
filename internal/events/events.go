@@ -13,10 +13,11 @@ import (
 
 // EventType constants identifying versioned domain events.
 const (
-	TypeOrderCreated   = "order.created.v1"
-	TypeOrderPaid      = "order.paid.v1"
-	TypePaymentAttempt = "payment.attempt.v1"
-	TypeDeliveryQuoted = "delivery.quoted.v1"
+	TypeOrderCreated            = "order.created.v1"
+	TypeOrderPaid               = "order.paid.v1"
+	TypePaymentAttempt          = "payment.attempt.v1"
+	TypeDeliveryQuoted          = "delivery.quoted.v1"
+	TypeCatalogProductRestocked = "catalog.product.restocked.v1"
 
 	// No-PII analytics event types streamed to Kafka.
 	TypeAnalyticsOrderCreated      = "analytics.order.created.v1"
@@ -85,6 +86,14 @@ type DeliveryQuotedPayload struct {
 	OrderID   string    `json:"orderId"`
 	FeeKes    int       `json:"feeKes"`
 	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type CatalogProductRestockedPayload struct {
+	ProductID   string    `json:"productId"`
+	ProductName string    `json:"productName"`
+	ProductSlug string    `json:"productSlug"`
+	NewStock    int       `json:"newStock"`
+	RestockedAt time.Time `json:"restockedAt"`
 }
 
 // AnalyticsOrderCreatedPayload is a versioned, no-PII analytics event emitted when an order is created.

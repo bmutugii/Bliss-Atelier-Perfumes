@@ -451,6 +451,150 @@ function notifyRestockedProducts() {
   return restocked;
 }
 
+async function subscribeRestockAlert(productId, email = "") {
+  if (!productId) return null;
+  const shop = typeof window !== "undefined" ? window.BlissShopper : null;
+  const payload = { product_id: productId };
+  if (email && String(email).trim()) {
+    payload.email = String(email).trim();
+  }
+  if (shop && shop.user && typeof shop.request === "function") {
+    const res = await shop.request("/alerts/restock", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    document.dispatchEvent(new Event("alertsUpdated"));
+    return res;
+  }
+  if (!payload.email) {
+    return null;
+  }
+  const response = await fetch("/api/alerts/restock", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || "Could not register restock alert");
+  }
+  return data;
+}
+
+let alertBadgeSeq = 0;
+
+async function syncAccountAlertBadge() {
+  const badges = document.querySelectorAll("[data-alerts-count]");
+  if (!badges.length) return;
+  const seq = ++alertBadgeSeq;
+  const shop = typeof window !== "undefined" ? window.BlissShopper : null;
+  const expectedUserId = shop?.user?.id || "";
+  if (!shop || !shop.user || typeof shop.request !== "function") {
+    badges.forEach((el) => {
+      el.textContent = "0";
+      el.hidden = true;
+    });
+    return;
+  }
+  try {
+    const data = await shop.request("/account/alerts");
+    const currentShop = typeof window !== "undefined" ? window.BlissShopper : null;
+    if (seq !== alertBadgeSeq || (currentShop?.user?.id || "") !== expectedUserId) {
+      return;
+    }
+    const count = Number(data?.unread_count || 0);
+    badges.forEach((el) => {
+      el.textContent = String(count);
+      el.hidden = count <= 0;
+    });
+  } catch {}
+}
+
+const alertCapabilities = {
+  emailEnabled: false,
+  loaded: false,
+  error: false,
+};
+
+async function loadAlertCapabilities() {
+  if (typeof fetch !== "function") return alertCapabilities;
+  try {
+    const response = await fetch("/api/alerts/capabilities", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      alertCapabilities.loaded = false;
+      alertCapabilities.error = true;
+      alertCapabilities.emailEnabled = false;
+    } else {
+      const data = await response.json();
+      alertCapabilities.emailEnabled = Boolean(data?.email_enabled);
+      alertCapabilities.loaded = true;
+      alertCapabilities.error = false;
+    }
+  } catch {
+    alertCapabilities.loaded = false;
+    alertCapabilities.error = true;
+    alertCapabilities.emailEnabled = false;
+  }
+  if (typeof document !== "undefined" && typeof document.dispatchEvent === "function") {
+    document.dispatchEvent(new Event("alertsCapabilitiesLoaded"));
+  }
+  return alertCapabilities;
+}
+
+async function checkGuestRestockAlertStatus(subscriptionId, token) {
+  if (!subscriptionId || !token || typeof fetch !== "function") {
+    return null;
+  }
+  const params = new URLSearchParams({ id: subscriptionId, token });
+  const response = await fetch(`/api/alerts/restock/unsubscribe?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  if (response.status === 400) {
+    return { active: false };
+  }
+  if (!response.ok) {
+    throw new Error("Could not check restock alert status");
+  }
+  return response.json();
+}
+
+async function cancelGuestRestockAlert(subscriptionId, token) {
+  if (!subscriptionId || !token) {
+    throw new Error("Missing unsubscribe token");
+  }
+  const response = await fetch("/api/alerts/restock/unsubscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      subscription_id: subscriptionId,
+      token,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || "Could not cancel restock alert");
+  }
+  return data;
+}
+
+if (typeof window !== "undefined") {
+  window.BlissAlertCapabilities = alertCapabilities;
+  window.subscribeRestockAlert = subscribeRestockAlert;
+  window.cancelGuestRestockAlert = cancelGuestRestockAlert;
+  window.checkGuestRestockAlertStatus = checkGuestRestockAlertStatus;
+  window.loadAlertCapabilities = loadAlertCapabilities;
+  window.addEventListener("bliss:identity", syncAccountAlertBadge);
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("alertsUpdated", syncAccountAlertBadge);
+}
+setTimeout(loadAlertCapabilities, 0);
+
 function addToCart(id) {
   const p = getProduct(id);
   if (!catalogFresh() || !p) return;
@@ -474,10 +618,41 @@ function addToCart(id) {
         Notification.requestPermission().catch(() => {});
       } catch {}
     }
-    showCartToast(
-      `${p.name} added to cart — you will be notified when restocked`,
-      true,
-    );
+    const shop = typeof window !== "undefined" ? window.BlissShopper : null;
+    if (shop && shop.user) {
+      showCartToast(
+        `${p.name} added to cart — saving restock alert...`,
+        true,
+      );
+      subscribeRestockAlert(id)
+        .then(() => {
+          showCartToast(
+            `${p.name} added to cart — restock alert saved for your account`,
+            true,
+          );
+        })
+        .catch(() => {
+          showCartToast(
+            `${p.name} added to cart — could not save restock alert; retry in Cart`,
+            true,
+          );
+        });
+    } else if (alertCapabilities.error) {
+      showCartToast(
+        `${p.name} added to cart — open Cart to configure restock alerts`,
+        true,
+      );
+    } else if (alertCapabilities.loaded && alertCapabilities.emailEnabled) {
+      showCartToast(
+        `${p.name} added to cart — add your email in Cart for restock alerts`,
+        true,
+      );
+    } else {
+      showCartToast(
+        `${p.name} added to cart — sign in with Google for restock alerts`,
+        true,
+      );
+    }
   }
 }
 
