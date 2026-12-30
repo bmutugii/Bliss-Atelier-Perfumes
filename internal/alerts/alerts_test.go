@@ -103,6 +103,35 @@ func TestUnsubscribeTokenHelpers(t *testing.T) {
 	}
 }
 
+func TestSMTPMailer_FailClosedWithoutSTARTTLS(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = conn.Write([]byte("220 plain.example.com ESMTP\r\n"))
+		buf := make([]byte, 512)
+		_, _ = conn.Read(buf)
+		_, _ = conn.Write([]byte("250-plain.example.com\r\n250 PIPELINING\r\n"))
+		_, _ = conn.Read(buf)
+	}()
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	m := NewSMTPMailer(SMTPConfig{Host: host, Port: port, From: "alerts@blissatelier.com"})
+	m.timeout = 2 * time.Second
+	if err := m.SendRestockAlert(context.Background(), "buyer@example.com", "Oud Royale", "https://bliss.example.com/products/oud", "https://bliss.example.com/api/alerts/restock/unsubscribe?id=sub_1&token=tok"); err == nil || !strings.Contains(err.Error(), "STARTTLS") {
+		t.Fatalf("expected STARTTLS required error, got %v", err)
+	}
+}
+
 func TestSMTPMailer_BoundedTimeoutOnStalledServer(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -279,6 +308,10 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 	if err != nil || !raceCreated || raceGuestSub.ID == "" {
 		t.Fatalf("guest subscribe for race test failed: sub=%+v created=%v err=%v", raceGuestSub, raceCreated, err)
 	}
+	raceDup, raceDupCreated, err := store.Subscribe(ctx, "p3", "", "race.guest@example.com")
+	if err != nil || raceDupCreated || raceDup.ID != raceGuestSub.ID {
+		t.Fatalf("expected idempotent guest duplicate, got sub=%+v created=%v err=%v", raceDup, raceDupCreated, err)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE public.catalog_product SET stock=5, opened=true WHERE id='p3'`); err != nil {
 		t.Fatal(err)
 	}
@@ -302,9 +335,83 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 	}
 	stillActive, err := singleStore.ListActiveGuestSubscribers(ctx, "p3")
 	if err != nil || len(stillActive) != 1 || stillActive[0].SubscriptionID != raceGuestSub.ID {
-		t.Fatalf("expected guest subscription released back to active after SMTP failure, got %+v err=%v", stillActive, err)
+		t.Fatalf("expected guest subscription active after SMTP failure, got %+v err=%v", stillActive, err)
 	}
 
+	crashedClaims, err := singleStore.ClaimEmailRestock(ctx, "p3", 50*time.Millisecond)
+	if err != nil || len(crashedClaims) != 1 {
+		t.Fatalf("expected claimable guest subscription, got %+v err=%v", crashedClaims, err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	recoveredClaims, err := singleStore.ClaimEmailRestock(ctx, "p3", time.Minute)
+	if err != nil || len(recoveredClaims) != 1 || recoveredClaims[0].ClaimToken == crashedClaims[0].ClaimToken {
+		t.Fatalf("expected expired claim to be recoverable with new token, got %+v err=%v", recoveredClaims, err)
+	}
+	raceUnsubTok := UnsubscribeToken(tokenSecret, raceGuestSub.ID, raceGuestSub.ProductID, raceGuestSub.Email)
+	if _, _, err := singleStore.VerifyUnsubscribeLink(ctx, raceGuestSub.ID, raceUnsubTok, tokenSecret); err != nil {
+		t.Fatalf("verify link during claim failed: %v", err)
+	}
+	if err := singleStore.ReleaseEmailClaim(ctx, raceGuestSub.ID, crashedClaims[0].ClaimToken); err != nil {
+		t.Fatalf("stale release should not error: %v", err)
+	}
+	var currentToken *string
+	if err := singlePool.QueryRow(ctx, `SELECT claim_token FROM public.restock_subscription WHERE id = $1`, raceGuestSub.ID).Scan(&currentToken); err != nil || currentToken == nil || *currentToken != recoveredClaims[0].ClaimToken {
+		t.Fatalf("stale claim release overwrote active owner token: got=%v want=%q err=%v", currentToken, recoveredClaims[0].ClaimToken, err)
+	}
+	if err := singleStore.ReleaseEmailClaim(ctx, raceGuestSub.ID, recoveredClaims[0].ClaimToken); err != nil {
+		t.Fatalf("release recovered claim failed: %v", err)
+	}
+
+	if _, err := singlePool.Exec(ctx, `UPDATE public.restock_subscription SET status='notified', claim_token=NULL, claimed_until=NULL WHERE id=$1`, raceGuestSub.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := singlePool.Exec(ctx, `UPDATE public.catalog_product SET stock=0 WHERE id='p3'`); err != nil {
+		t.Fatal(err)
+	}
+	cancelMidFlightSub, cancelMidCreated, err := singleStore.Subscribe(ctx, "p3", "", "cancel.inflight@example.com")
+	if err != nil || !cancelMidCreated {
+		t.Fatalf("subscribe cancel.inflight failed: %v", err)
+	}
+	if _, err := singlePool.Exec(ctx, `UPDATE public.catalog_product SET stock=5 WHERE id='p3'`); err != nil {
+		t.Fatal(err)
+	}
+	midFlightTok := UnsubscribeToken(tokenSecret, cancelMidFlightSub.ID, cancelMidFlightSub.ProductID, cancelMidFlightSub.Email)
+	midMailer := &recordingSlowMailer{
+		started: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	var wgMid sync.WaitGroup
+	wgMid.Add(1)
+	go func() {
+		defer wgMid.Done()
+		_, _, _ = singleStore.ProcessProductRestock(ctx, midMailer, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
+	}()
+	select {
+	case <-midMailer.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for in-flight send")
+	}
+	cancelledMid, err := singleStore.UnsubscribeByToken(ctx, cancelMidFlightSub.ID, midFlightTok, tokenSecret)
+	close(midMailer.release)
+	wgMid.Wait()
+	if err != nil || !cancelledMid {
+		t.Fatalf("expected cancellation during in-flight SMTP to succeed, got cancelled=%v err=%v", cancelledMid, err)
+	}
+	var midStatus string
+	if err := singlePool.QueryRow(ctx, `SELECT status FROM public.restock_subscription WHERE id = $1`, cancelMidFlightSub.ID).Scan(&midStatus); err != nil || midStatus != "cancelled" {
+		t.Fatalf("expected in-flight cancelled row to remain cancelled, got status=%q err=%v", midStatus, err)
+	}
+
+	if _, err := singlePool.Exec(ctx, `UPDATE public.catalog_product SET stock=0 WHERE id='p3'`); err != nil {
+		t.Fatal(err)
+	}
+	race2Sub, race2Created, err := singleStore.Subscribe(ctx, "p3", "", "race2.guest@example.com")
+	if err != nil || !race2Created {
+		t.Fatalf("subscribe race2 failed: %v", err)
+	}
+	if _, err := singlePool.Exec(ctx, `UPDATE public.catalog_product SET stock=5 WHERE id='p3'`); err != nil {
+		t.Fatal(err)
+	}
 	slowMailer := &recordingSlowMailer{
 		started: make(chan struct{}, 2),
 		release: make(chan struct{}),
@@ -337,8 +444,36 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 	if got := slowMailer.sendCount.Load(); got != 1 {
 		t.Fatalf("expected concurrent ProcessProductRestock to send exactly 1 guest email, got %d", got)
 	}
-	if slowMailer.lastUnsubURL == "" || !strings.Contains(slowMailer.lastUnsubURL, raceGuestSub.ID) {
+	if slowMailer.lastUnsubURL == "" || !strings.Contains(slowMailer.lastUnsubURL, race2Sub.ID) {
 		t.Fatalf("expected unsubscribe URL in sent guest email, got %q", slowMailer.lastUnsubURL)
+	}
+
+	if _, err := singlePool.Exec(ctx, `UPDATE public.catalog_product SET stock=0 WHERE id='p3'`); err != nil {
+		t.Fatal(err)
+	}
+	signedInRetrySub, signedInCreated, err := singleStore.Subscribe(ctx, "p3", "usr-alert-1", "shopper@example.com")
+	if err != nil || !signedInCreated || signedInRetrySub.ID == "" {
+		t.Fatalf("signed-in subscribe for retry test failed: %v", err)
+	}
+	if _, err := singlePool.Exec(ctx, `UPDATE public.catalog_product SET stock=5 WHERE id='p3'`); err != nil {
+		t.Fatal(err)
+	}
+	var beforeNotifs int
+	if err := singlePool.QueryRow(ctx, `SELECT count(*) FROM public.customer_notification WHERE user_id = 'usr-alert-1' AND product_id = 'p3'`).Scan(&beforeNotifs); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = singleStore.ProcessProductRestock(ctx, &recordingSlowMailer{failNext: true}, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
+	okSignedInMailer := &recordingSlowMailer{}
+	_, sentSignedIn, err := singleStore.ProcessProductRestock(ctx, okSignedInMailer, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
+	if err != nil || sentSignedIn != 1 || okSignedInMailer.sendCount.Load() != 1 {
+		t.Fatalf("expected failed signed-in email to retry independently, got sent=%d count=%d err=%v", sentSignedIn, okSignedInMailer.sendCount.Load(), err)
+	}
+	var afterNotifs int
+	if err := singlePool.QueryRow(ctx, `SELECT count(*) FROM public.customer_notification WHERE user_id = 'usr-alert-1' AND product_id = 'p3'`).Scan(&afterNotifs); err != nil {
+		t.Fatal(err)
+	}
+	if afterNotifs != beforeNotifs+1 {
+		t.Fatalf("expected exactly 1 in-app notification across email retry, got before=%d after=%d", beforeNotifs, afterNotifs)
 	}
 }
 

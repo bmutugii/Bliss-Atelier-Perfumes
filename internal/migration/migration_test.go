@@ -499,7 +499,7 @@ func TestDisposableMigrations(t *testing.T) {
 			t.Fatal(err)
 		}
 		expected := map[string]json.RawMessage{}
-		if err = json.Unmarshal([]byte(read("schema-v18.json")), &expected); err != nil {
+		if err = json.Unmarshal([]byte(read("schema-v19.json")), &expected); err != nil {
 			t.Fatal(err)
 		}
 		if len(actual) != len(expected) {
@@ -945,8 +945,8 @@ func TestGenerateSchemaV17(t *testing.T) {
 	t.Log("Successfully generated schema-v17.json")
 }
 
-func TestGenerateSchemaV18(t *testing.T) {
-	if os.Getenv("GENERATE_SCHEMA_V18") != "1" {
+func TestGenerateSchemaV19(t *testing.T) {
+	if os.Getenv("GENERATE_SCHEMA_V19") != "1" {
 		t.Skip("schema generation not requested")
 	}
 	pool := testPool(t)
@@ -972,7 +972,7 @@ func TestGenerateSchemaV18(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile("schema-v18.json", b, 0644); err != nil {
+	if err := os.WriteFile("schema-v19.json", b, 0644); err != nil {
 		t.Fatal(err)
 	}
 }

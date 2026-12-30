@@ -86,6 +86,7 @@ services:
       GO_SMTP_USERNAME: ${GO_SMTP_USERNAME:-}
       GO_SMTP_PASSWORD: ${GO_SMTP_PASSWORD:-}
       GO_SMTP_FROM: ${GO_SMTP_FROM:-}
+      GO_ALERTS_TOKEN_SECRET: ${GO_ALERTS_TOKEN_SECRET:-}
     secrets: [runtime_url]
     depends_on:
       migrate: { condition: service_completed_successfully }

@@ -331,7 +331,7 @@ func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore http
 		runInProcessOutboxWorkers(ctx, pool, alertsStore, mailer, publicSiteURL, alertsTokenSecret, ioTimeout, logger)
 	}()
 
-	runPeriodicSweep(ctx, pool, orderStore, deliveryStore, reconciler, reportStore, alertsStore, mailer, publicSiteURL, alertsTokenSecret, logger)
+	runPeriodicSweep(ctx, ctx, pool, orderStore, deliveryStore, reconciler, reportStore, alertsStore, mailer, publicSiteURL, alertsTokenSecret, logger)
 	runRetentionSweep(ctx, retentionStore, logger)
 
 	ticker := time.NewTicker(30 * time.Second)
@@ -351,13 +351,13 @@ func runBackgroundLoops(ctx context.Context, pool *pgxpool.Pool, orderStore http
 			cancel()
 		case <-ticker.C:
 			sweepCtx, cancel := context.WithTimeout(ctx, ioTimeout)
-			runPeriodicSweep(sweepCtx, pool, orderStore, deliveryStore, reconciler, reportStore, alertsStore, mailer, publicSiteURL, alertsTokenSecret, logger)
+			runPeriodicSweep(ctx, sweepCtx, pool, orderStore, deliveryStore, reconciler, reportStore, alertsStore, mailer, publicSiteURL, alertsTokenSecret, logger)
 			cancel()
 		}
 	}
 }
 
-func runPeriodicSweep(ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, reconciler *reconciliation.Reconciler, reportStore *reports.Store, alertsStore *alerts.Store, mailer alerts.Mailer, publicSiteURL, alertsTokenSecret string, logger *slog.Logger) {
+func runPeriodicSweep(parentCtx, ctx context.Context, pool *pgxpool.Pool, orderStore httpapi.OrderService, deliveryStore *delivery.Store, reconciler *reconciliation.Reconciler, reportStore *reports.Store, alertsStore *alerts.Store, mailer alerts.Mailer, publicSiteURL, alertsTokenSecret string, logger *slog.Logger) {
 	if released, err := orderStore.ReleaseExpired(ctx, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("reservation_sweep_failed", "error", err.Error())
 	} else if released > 0 {
@@ -392,11 +392,11 @@ func runPeriodicSweep(ctx context.Context, pool *pgxpool.Pool, orderStore httpap
 		}
 	}
 	if alertsStore != nil {
-		runRestockAlertSweep(ctx, alertsStore, mailer, publicSiteURL, alertsTokenSecret, logger)
+		runRestockAlertSweep(parentCtx, ctx, alertsStore, mailer, publicSiteURL, alertsTokenSecret, logger)
 	}
 }
 
-func runRestockAlertSweep(ctx context.Context, store *alerts.Store, mailer alerts.Mailer, publicSiteURL, tokenSecret string, logger *slog.Logger) {
+func runRestockAlertSweep(parentCtx, ctx context.Context, store *alerts.Store, mailer alerts.Mailer, publicSiteURL, tokenSecret string, logger *slog.Logger) {
 	products, err := store.ListAvailableRestockProducts(ctx, mailer != nil)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -405,7 +405,9 @@ func runRestockAlertSweep(ctx context.Context, store *alerts.Store, mailer alert
 		return
 	}
 	for _, p := range products {
-		notified, emailsSent, err := store.ProcessProductRestock(ctx, mailer, publicSiteURL, tokenSecret, p.ProductID, p.ProductName, p.ProductSlug)
+		productCtx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
+		notified, emailsSent, err := store.ProcessProductRestock(productCtx, mailer, publicSiteURL, tokenSecret, p.ProductID, p.ProductName, p.ProductSlug)
+		cancel()
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				logger.Error("restock_alert_sweep_dispatch_failed", "product_id", p.ProductID, "error", err.Error())
