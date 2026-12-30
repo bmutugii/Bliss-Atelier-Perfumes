@@ -222,19 +222,19 @@ function renderCart() {
                 <button type="button" class="px-3 py-1 rounded-[8px] border border-[#c8a96e] text-xs text-[#e6cfa9] hover:bg-[#514534]" data-account-restock-sub="${escapeHTML(id)}">Notify me</button>
                 <span data-account-restock-status role="status"></span>
               </div>`
-          : capsError
-            ? `<div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#d9ac54]">
-                <span>Out of stock — could not check email alert availability.</span>
-                <button type="button" class="px-2.5 py-0.5 rounded-[8px] border border-[#72634e] text-[#e6cfa9] hover:bg-[#514534]" data-retry-alert-caps>Retry</button>
+          : savedGuest && savedGuest.subscriptionId && savedGuest.token
+            ? `<div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#d9ac54]" data-restock-saved="${escapeHTML(id)}">
+                <span>Restock alert saved for ${escapeHTML(savedGuest.email || "your email")}</span>
+                <button type="button" class="px-2.5 py-0.5 rounded-[8px] border border-[#72634e] text-[#e6cfa9] hover:bg-[#514534]" data-restock-cancel="${escapeHTML(id)}">Cancel alert</button>
+                <span data-restock-cancel-status role="status"></span>
               </div>`
-            : !emailEnabled
-              ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — <a href="/api/auth/google?return_url=/cart" class="underline">sign in with Google</a> for restock alerts in your account</div>`
-              : savedGuest && savedGuest.subscriptionId && savedGuest.token
-                ? `<div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#d9ac54]" data-restock-saved="${escapeHTML(id)}">
-                    <span>Restock alert saved for ${escapeHTML(savedGuest.email || "your email")}</span>
-                    <button type="button" class="px-2.5 py-0.5 rounded-[8px] border border-[#72634e] text-[#e6cfa9] hover:bg-[#514534]" data-restock-cancel="${escapeHTML(id)}">Cancel alert</button>
-                    <span data-restock-cancel-status role="status"></span>
-                  </div>`
+            : capsError
+              ? `<div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#d9ac54]">
+                  <span>Out of stock — could not check email alert availability.</span>
+                  <button type="button" class="px-2.5 py-0.5 rounded-[8px] border border-[#72634e] text-[#e6cfa9] hover:bg-[#514534]" data-retry-alert-caps>Retry</button>
+                </div>`
+              : !emailEnabled
+                ? `<div class="text-xs text-[#d9ac54] mt-1">Out of stock — <a href="/api/auth/google?return_url=/cart" class="underline">sign in with Google</a> for restock alerts in your account</div>`
                 : `<form class="mt-2 flex flex-wrap items-center gap-2" data-restock-form="${escapeHTML(id)}">
                     <input type="email" required maxlength="254" placeholder="Email for restock alert" aria-label="Email for restock alert for ${escapeHTML(p.name)}" class="atelier-input rounded-[8px] px-2.5 py-1 text-xs bg-[#1c1813] border border-[#72634e] text-[#faf7f2] w-52"/>
                     <button type="submit" class="px-3 py-1 rounded-[8px] border border-[#c8a96e] text-xs text-[#e6cfa9] hover:bg-[#514534]">Notify me</button>
