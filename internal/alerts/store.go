@@ -2,11 +2,15 @@ package alerts
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"strings"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 
 var (
 	ErrInvalidEmail            = errors.New("a valid email address is required")
+	ErrInvalidUnsubscribeToken = errors.New("invalid or expired unsubscribe link")
 	ErrProductNotFound         = errors.New("product not found")
 	ErrProductAlreadyAvailable = errors.New("product is already in stock")
 	ErrUnavailable             = errors.New("alerts store unavailable")
@@ -550,6 +555,65 @@ func (s *Store) ListActiveGuestSubscribers(ctx context.Context, productID string
 	return guests, nil
 }
 
+func (s *Store) ClaimGuestRestock(ctx context.Context, productID string) ([]NotifiedSubscriber, error) {
+	if s == nil || s.Pool == nil {
+		return nil, ErrUnavailable
+	}
+	productID = strings.TrimSpace(productID)
+	if productID == "" {
+		return nil, ErrProductNotFound
+	}
+	rows, err := s.Pool.Query(ctx, `
+		UPDATE public.restock_subscription
+		SET status = 'notified', notified_at = now()
+		WHERE product_id = $1 AND status = 'active' AND user_id IS NULL
+		RETURNING id, email
+	`, productID)
+	if err != nil {
+		return nil, fmt.Errorf("alerts: claim guest subscribers: %w", err)
+	}
+	defer rows.Close()
+	var claimed []NotifiedSubscriber
+	for rows.Next() {
+		var sub NotifiedSubscriber
+		if err := rows.Scan(&sub.SubscriptionID, &sub.Email); err != nil {
+			return nil, fmt.Errorf("alerts: scan claimed guest subscriber: %w", err)
+		}
+		claimed = append(claimed, sub)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("alerts: iterate claimed guest subscribers: %w", err)
+	}
+	return claimed, nil
+}
+
+func (s *Store) ReleaseGuestClaim(ctx context.Context, subscriptionID string) error {
+	if s == nil || s.Pool == nil {
+		return ErrUnavailable
+	}
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	if subscriptionID == "" {
+		return nil
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		UPDATE public.restock_subscription rs
+		SET status = 'active', notified_at = NULL
+		WHERE rs.id = $1
+		  AND rs.status = 'notified'
+		  AND rs.user_id IS NULL
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM public.restock_subscription other
+			WHERE other.product_id = rs.product_id
+			  AND lower(other.email) = lower(rs.email)
+			  AND other.status = 'active'
+		  )
+	`, subscriptionID); err != nil {
+		return fmt.Errorf("alerts: release guest claim: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) MarkSubscriptionNotified(ctx context.Context, subscriptionID string) error {
 	if s == nil || s.Pool == nil {
 		return ErrUnavailable
@@ -568,8 +632,183 @@ func (s *Store) MarkSubscriptionNotified(ctx context.Context, subscriptionID str
 	return nil
 }
 
+func DeriveTokenSecret(explicitSecret, fallbackSeed string) string {
+	if s := strings.TrimSpace(explicitSecret); s != "" {
+		return s
+	}
+	seed := strings.TrimSpace(fallbackSeed)
+	if seed == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("bliss-restock-unsubscribe-v1|" + seed))
+	return hex.EncodeToString(sum[:])
+}
+
+func UnsubscribeToken(secret, subscriptionID, productID, email string) string {
+	secret = strings.TrimSpace(secret)
+	if secret == "" || subscriptionID == "" || productID == "" || email == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(subscriptionID + "|" + productID + "|" + strings.ToLower(strings.TrimSpace(email))))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func VerifyUnsubscribeToken(secret, subscriptionID, productID, email, token string) bool {
+	expected := UnsubscribeToken(secret, subscriptionID, productID, email)
+	if expected == "" || strings.TrimSpace(token) == "" {
+		return false
+	}
+	return hmac.Equal([]byte(expected), []byte(strings.TrimSpace(token)))
+}
+
+func BuildUnsubscribeURL(publicSiteURL, secret, subscriptionID, productID, email string) string {
+	site := strings.TrimRight(strings.TrimSpace(publicSiteURL), "/")
+	token := UnsubscribeToken(secret, subscriptionID, productID, email)
+	if site == "" || token == "" {
+		return ""
+	}
+	q := url.Values{}
+	q.Set("id", subscriptionID)
+	q.Set("token", token)
+	return site + "/api/alerts/restock/unsubscribe?" + q.Encode()
+}
+
+func (s *Store) VerifyUnsubscribeLink(ctx context.Context, subscriptionID, token, secret string) (string, bool, error) {
+	if s == nil || s.Pool == nil {
+		return "", false, ErrUnavailable
+	}
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	token = strings.TrimSpace(token)
+	secret = strings.TrimSpace(secret)
+	if subscriptionID == "" || token == "" || secret == "" {
+		return "", false, ErrInvalidUnsubscribeToken
+	}
+
+	var productID, productName, email, status string
+	err := s.Pool.QueryRow(ctx, `
+		SELECT rs.product_id, coalesce(p.name, rs.product_id), rs.email, rs.status
+		FROM public.restock_subscription rs
+		LEFT JOIN public.catalog_product p ON p.id = rs.product_id
+		WHERE rs.id = $1
+	`, subscriptionID).Scan(&productID, &productName, &email, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrInvalidUnsubscribeToken
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("alerts: verify unsubscribe link: %w", err)
+	}
+	if !VerifyUnsubscribeToken(secret, subscriptionID, productID, email, token) {
+		return "", false, ErrInvalidUnsubscribeToken
+	}
+	return productName, status == "active", nil
+}
+
+func (s *Store) UnsubscribeByToken(ctx context.Context, subscriptionID, token, secret string) (bool, error) {
+	if s == nil || s.Pool == nil {
+		return false, ErrUnavailable
+	}
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	token = strings.TrimSpace(token)
+	secret = strings.TrimSpace(secret)
+	if subscriptionID == "" || token == "" || secret == "" {
+		return false, ErrInvalidUnsubscribeToken
+	}
+
+	var productID, email, status string
+	err := s.Pool.QueryRow(ctx, `
+		SELECT product_id, email, status
+		FROM public.restock_subscription
+		WHERE id = $1
+	`, subscriptionID).Scan(&productID, &email, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrInvalidUnsubscribeToken
+	}
+	if err != nil {
+		return false, fmt.Errorf("alerts: lookup subscription: %w", err)
+	}
+	if !VerifyUnsubscribeToken(secret, subscriptionID, productID, email, token) {
+		return false, ErrInvalidUnsubscribeToken
+	}
+	if status != "active" {
+		return false, nil
+	}
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE public.restock_subscription
+		SET status = 'cancelled'
+		WHERE id = $1 AND status = 'active'
+	`, subscriptionID)
+	if err != nil {
+		return false, fmt.Errorf("alerts: cancel guest subscription: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 func (s *Store) DispatchRestock(ctx context.Context, productID, productName, productSlug string) ([]NotifiedSubscriber, error) {
 	return s.DispatchSignedInRestock(ctx, productID, productName, productSlug)
+}
+
+func (s *Store) ProcessProductRestock(ctx context.Context, mailer Mailer, publicSiteURL, tokenSecret, productID, productName, productSlug string) (int, int, error) {
+	if s == nil || s.Pool == nil {
+		return 0, 0, ErrUnavailable
+	}
+	productID = strings.TrimSpace(productID)
+	if productID == "" {
+		return 0, 0, ErrProductNotFound
+	}
+
+	available, err := s.IsProductAvailable(ctx, productID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !available {
+		return 0, 0, nil
+	}
+
+	signedIn, err := s.DispatchSignedInRestock(ctx, productID, productName, productSlug)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	var claimedGuests []NotifiedSubscriber
+	if mailer != nil {
+		claimedGuests, err = s.ClaimGuestRestock(ctx, productID)
+		if err != nil {
+			return len(signedIn), 0, err
+		}
+	}
+
+	siteURL := strings.TrimRight(strings.TrimSpace(publicSiteURL), "/")
+	productURL := ""
+	if siteURL != "" && productSlug != "" {
+		productURL = siteURL + "/products/" + productSlug
+	}
+
+	emailsSent := 0
+	for _, sub := range signedIn {
+		if mailer == nil {
+			continue
+		}
+		unsubURL := BuildUnsubscribeURL(siteURL, tokenSecret, sub.SubscriptionID, productID, sub.Email)
+		if mailErr := mailer.SendRestockAlert(ctx, sub.Email, productName, productURL, unsubURL); mailErr == nil {
+			emailsSent++
+		}
+	}
+
+	guestsNotified := 0
+	for _, sub := range claimedGuests {
+		unsubURL := BuildUnsubscribeURL(siteURL, tokenSecret, sub.SubscriptionID, productID, sub.Email)
+		if mailErr := mailer.SendRestockAlert(ctx, sub.Email, productName, productURL, unsubURL); mailErr != nil {
+			releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = s.ReleaseGuestClaim(releaseCtx, sub.SubscriptionID)
+			cancel()
+			continue
+		}
+		emailsSent++
+		guestsNotified++
+	}
+
+	return len(signedIn) + guestsNotified, emailsSent, nil
 }
 
 func rollback(tx pgx.Tx) {

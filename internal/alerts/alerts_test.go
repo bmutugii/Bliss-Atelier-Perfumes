@@ -8,6 +8,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,12 +56,50 @@ func TestSMTPMailerHelpers(t *testing.T) {
 		"buyer@example.com",
 		"Oud\r\nBcc: injected@example.com",
 		"https://bliss.example.com/products/oud",
+		"https://bliss.example.com/api/alerts/restock/unsubscribe?id=sub_1&token=abc",
 	))
 	if strings.Contains(msg, "\r\nBcc:") {
 		t.Fatalf("header injection not sanitized: %s", msg)
 	}
 	if !strings.Contains(msg, "Shop now: https://bliss.example.com/products/oud") {
 		t.Fatalf("expected product URL in body: %s", msg)
+	}
+	if !strings.Contains(msg, "List-Unsubscribe: <https://bliss.example.com/api/alerts/restock/unsubscribe?id=sub_1&token=abc>") {
+		t.Fatalf("expected List-Unsubscribe header: %s", msg)
+	}
+	if !strings.Contains(msg, "List-Unsubscribe-Post: List-Unsubscribe=One-Click") {
+		t.Fatalf("expected List-Unsubscribe-Post header: %s", msg)
+	}
+	if !strings.Contains(msg, "Cancel restock alerts for this fragrance: https://bliss.example.com/api/alerts/restock/unsubscribe?id=sub_1&token=abc") {
+		t.Fatalf("expected unsubscribe link in body: %s", msg)
+	}
+}
+
+func TestUnsubscribeTokenHelpers(t *testing.T) {
+	secret := DeriveTokenSecret("", "postgres://user:pass@localhost/db")
+	if secret == "" {
+		t.Fatal("expected derived token secret")
+	}
+	explicit := DeriveTokenSecret("custom-secret", "ignored")
+	if explicit != "custom-secret" {
+		t.Fatalf("expected explicit secret, got %q", explicit)
+	}
+	tok := UnsubscribeToken(secret, "sub_1", "p1", "Guest@Example.com")
+	if tok == "" {
+		t.Fatal("expected non-empty token")
+	}
+	if !VerifyUnsubscribeToken(secret, "sub_1", "p1", "guest@example.com", tok) {
+		t.Fatal("expected valid token verification")
+	}
+	if VerifyUnsubscribeToken(secret, "sub_1", "p1", "other@example.com", tok) {
+		t.Fatal("expected token verification to fail for different email")
+	}
+	if VerifyUnsubscribeToken(secret, "sub_1", "p2", "guest@example.com", tok) {
+		t.Fatal("expected token verification to fail for different product")
+	}
+	unsubURL := BuildUnsubscribeURL("https://bliss.example.com/", secret, "sub_1", "p1", "guest@example.com")
+	if !strings.HasPrefix(unsubURL, "https://bliss.example.com/api/alerts/restock/unsubscribe?") || !strings.Contains(unsubURL, "id=sub_1") {
+		t.Fatalf("unexpected unsubscribe URL: %q", unsubURL)
 	}
 }
 
@@ -88,7 +128,7 @@ func TestSMTPMailer_BoundedTimeoutOnStalledServer(t *testing.T) {
 	m.timeout = 150 * time.Millisecond
 
 	start := time.Now()
-	sendErr := m.SendRestockAlert(context.Background(), "buyer@example.com", "Oud Royale", "")
+	sendErr := m.SendRestockAlert(context.Background(), "buyer@example.com", "Oud Royale", "", "")
 	elapsed := time.Since(start)
 	select {
 	case c := <-accepted:
@@ -205,4 +245,125 @@ func TestAlertsStoreLifecycle(t *testing.T) {
 	if err != nil || !removed {
 		t.Fatalf("expected Unsubscribe=true, got %v err=%v", removed, err)
 	}
+
+	tokenSecret := DeriveTokenSecret("test-secret", "")
+	cancelGuestSub, cancelCreated, err := store.Subscribe(ctx, "p3", "", "cancel.me@example.com")
+	if err != nil || !cancelCreated {
+		t.Fatalf("guest subscribe for cancel failed: sub=%+v created=%v err=%v", cancelGuestSub, cancelCreated, err)
+	}
+	if _, err := store.UnsubscribeByToken(ctx, cancelGuestSub.ID, "wrong-token", tokenSecret); !errors.Is(err, ErrInvalidUnsubscribeToken) {
+		t.Fatalf("expected ErrInvalidUnsubscribeToken, got %v", err)
+	}
+	validToken := UnsubscribeToken(tokenSecret, cancelGuestSub.ID, cancelGuestSub.ProductID, cancelGuestSub.Email)
+	productName, activeBefore, err := store.VerifyUnsubscribeLink(ctx, cancelGuestSub.ID, validToken, tokenSecret)
+	if err != nil || !activeBefore || productName == "" {
+		t.Fatalf("expected VerifyUnsubscribeLink active=true, got name=%q active=%v err=%v", productName, activeBefore, err)
+	}
+	if _, _, err := store.VerifyUnsubscribeLink(ctx, cancelGuestSub.ID, "wrong-token", tokenSecret); !errors.Is(err, ErrInvalidUnsubscribeToken) {
+		t.Fatalf("expected VerifyUnsubscribeLink ErrInvalidUnsubscribeToken, got %v", err)
+	}
+	cancelled, err := store.UnsubscribeByToken(ctx, cancelGuestSub.ID, validToken, tokenSecret)
+	if err != nil || !cancelled {
+		t.Fatalf("expected guest UnsubscribeByToken=true, got %v err=%v", cancelled, err)
+	}
+	_, activeAfter, err := store.VerifyUnsubscribeLink(ctx, cancelGuestSub.ID, validToken, tokenSecret)
+	if err != nil || activeAfter {
+		t.Fatalf("expected VerifyUnsubscribeLink active=false after cancel, got active=%v err=%v", activeAfter, err)
+	}
+	cancelledAgain, err := store.UnsubscribeByToken(ctx, cancelGuestSub.ID, validToken, tokenSecret)
+	if err != nil || cancelledAgain {
+		t.Fatalf("expected second UnsubscribeByToken=false without error, got %v err=%v", cancelledAgain, err)
+	}
+
+	raceGuestSub, raceCreated, err := store.Subscribe(ctx, "p3", "", "race.guest@example.com")
+	if err != nil || !raceCreated || raceGuestSub.ID == "" {
+		t.Fatalf("guest subscribe for race test failed: sub=%+v created=%v err=%v", raceGuestSub, raceCreated, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE public.catalog_product SET stock=5, opened=true WHERE id='p3'`); err != nil {
+		t.Fatal(err)
+	}
+
+	singleCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleCfg.MaxConns = 1
+	singlePool, err := pgxpool.NewWithConfig(ctx, singleCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer singlePool.Close()
+	singleStore := NewStore(singlePool)
+
+	failMailer := &recordingSlowMailer{failNext: true}
+	notifiedOnFail, sentOnFail, err := singleStore.ProcessProductRestock(ctx, failMailer, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
+	if err != nil || notifiedOnFail != 0 || sentOnFail != 0 {
+		t.Fatalf("expected failed SMTP send to release claim, got notified=%d sent=%d err=%v", notifiedOnFail, sentOnFail, err)
+	}
+	stillActive, err := singleStore.ListActiveGuestSubscribers(ctx, "p3")
+	if err != nil || len(stillActive) != 1 || stillActive[0].SubscriptionID != raceGuestSub.ID {
+		t.Fatalf("expected guest subscription released back to active after SMTP failure, got %+v err=%v", stillActive, err)
+	}
+
+	slowMailer := &recordingSlowMailer{
+		started: make(chan struct{}, 2),
+		release: make(chan struct{}),
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer wg.Done()
+			_, _, _ = singleStore.ProcessProductRestock(ctx, slowMailer, "https://bliss.example.com", tokenSecret, "p3", "Perfume Three", "perfume-three")
+		}()
+	}
+
+	select {
+	case <-slowMailer.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for slow SMTP send to start")
+	}
+
+	pingCtx, pingCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	var one int
+	pingErr := singlePool.QueryRow(pingCtx, "SELECT 1").Scan(&one)
+	pingCancel()
+	close(slowMailer.release)
+	wg.Wait()
+
+	if pingErr != nil || one != 1 {
+		t.Fatalf("expected single-connection DB pool to remain available during slow SMTP send, got one=%d err=%v", one, pingErr)
+	}
+	if got := slowMailer.sendCount.Load(); got != 1 {
+		t.Fatalf("expected concurrent ProcessProductRestock to send exactly 1 guest email, got %d", got)
+	}
+	if slowMailer.lastUnsubURL == "" || !strings.Contains(slowMailer.lastUnsubURL, raceGuestSub.ID) {
+		t.Fatalf("expected unsubscribe URL in sent guest email, got %q", slowMailer.lastUnsubURL)
+	}
+}
+
+type recordingSlowMailer struct {
+	failNext     bool
+	started      chan struct{}
+	release      chan struct{}
+	sendCount    atomic.Int32
+	mu           sync.Mutex
+	lastUnsubURL string
+}
+
+func (m *recordingSlowMailer) SendRestockAlert(_ context.Context, _, _, _, unsubscribeURL string) error {
+	if m.failNext {
+		return errors.New("smtp transient failure")
+	}
+	if m.started != nil {
+		m.started <- struct{}{}
+	}
+	if m.release != nil {
+		<-m.release
+	}
+	m.sendCount.Add(1)
+	m.mu.Lock()
+	m.lastUnsubURL = unsubscribeURL
+	m.mu.Unlock()
+	return nil
 }

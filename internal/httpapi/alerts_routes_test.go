@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,6 +80,31 @@ func (s *stubAlertsService) Unsubscribe(_ context.Context, userID, productID str
 	return false, nil
 }
 
+func (s *stubAlertsService) VerifyUnsubscribeLink(_ context.Context, subscriptionID, token, secret string) (string, bool, error) {
+	for _, sub := range s.subs {
+		if sub.ID == subscriptionID {
+			if !alerts.VerifyUnsubscribeToken(secret, sub.ID, sub.ProductID, sub.Email, token) {
+				return "", false, alerts.ErrInvalidUnsubscribeToken
+			}
+			return "Oud Royale", sub.Status == "active", nil
+		}
+	}
+	return "", false, alerts.ErrInvalidUnsubscribeToken
+}
+
+func (s *stubAlertsService) UnsubscribeByToken(_ context.Context, subscriptionID, token, secret string) (bool, error) {
+	for k, sub := range s.subs {
+		if sub.ID == subscriptionID {
+			if !alerts.VerifyUnsubscribeToken(secret, sub.ID, sub.ProductID, sub.Email, token) {
+				return false, alerts.ErrInvalidUnsubscribeToken
+			}
+			delete(s.subs, k)
+			return true, nil
+		}
+	}
+	return false, alerts.ErrInvalidUnsubscribeToken
+}
+
 func (s *stubAlertsService) ListAccountAlerts(_ context.Context, userID string) (*alerts.AccountAlerts, error) {
 	out := &alerts.AccountAlerts{
 		Subscriptions: []alerts.Subscription{},
@@ -143,8 +170,39 @@ func TestAlertsRoutes_GuestAndAuthenticatedFlows(t *testing.T) {
 	}
 
 	alertsSvc := newStubAlertsService()
-	api := New("127.0.0.1:0", 5*time.Second, nil, authSvc, alertsSvc)
+	tokenSecret := "test-alerts-token-secret"
+	apiDisabled := New("127.0.0.1:0", 5*time.Second, nil, authSvc, alertsSvc, AlertsConfig{EmailEnabled: false, TokenSecret: tokenSecret})
+	hDisabled := apiDisabled.Handler()
+
+	recCapDisabled := httptest.NewRecorder()
+	hDisabled.ServeHTTP(recCapDisabled, httptest.NewRequest(http.MethodGet, "/api/alerts/capabilities", nil))
+	if recCapDisabled.Code != http.StatusOK {
+		t.Fatalf("expected 200 for capabilities, got %d", recCapDisabled.Code)
+	}
+	var capDisabled struct {
+		EmailEnabled bool `json:"email_enabled"`
+	}
+	if err := json.Unmarshal(recCapDisabled.Body.Bytes(), &capDisabled); err != nil || capDisabled.EmailEnabled {
+		t.Fatalf("expected email_enabled=false, got %+v err=%v", capDisabled, err)
+	}
+
+	recGuestDisabled := httptest.NewRecorder()
+	hDisabled.ServeHTTP(recGuestDisabled, httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1","email":"guest@example.com"}`)))
+	if recGuestDisabled.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for guest subscribe when email delivery is disabled, got %d body=%s", recGuestDisabled.Code, recGuestDisabled.Body.String())
+	}
+
+	api := New("127.0.0.1:0", 5*time.Second, nil, authSvc, alertsSvc, AlertsConfig{EmailEnabled: true, TokenSecret: tokenSecret})
 	h := api.Handler()
+
+	recCapEnabled := httptest.NewRecorder()
+	h.ServeHTTP(recCapEnabled, httptest.NewRequest(http.MethodGet, "/api/alerts/capabilities", nil))
+	var capEnabled struct {
+		EmailEnabled bool `json:"email_enabled"`
+	}
+	if err := json.Unmarshal(recCapEnabled.Body.Bytes(), &capEnabled); err != nil || !capEnabled.EmailEnabled {
+		t.Fatalf("expected email_enabled=true, got %+v err=%v", capEnabled, err)
+	}
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1","email":"guest@example.com"}`))
@@ -152,12 +210,94 @@ func TestAlertsRoutes_GuestAndAuthenticatedFlows(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 for guest subscribe, got %d body=%s", rec.Code, rec.Body.String())
 	}
+	var guestCreatedResp struct {
+		Subscription     alerts.Subscription `json:"subscription"`
+		UnsubscribeToken string              `json:"unsubscribe_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &guestCreatedResp); err != nil {
+		t.Fatalf("decode guest subscribe response: %v", err)
+	}
+	if guestCreatedResp.UnsubscribeToken == "" {
+		t.Fatalf("expected unsubscribe_token on initial guest 201, got body=%s", rec.Body.String())
+	}
 
 	recDup := httptest.NewRecorder()
 	reqDup := httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1","email":"guest@example.com"}`))
 	h.ServeHTTP(recDup, reqDup)
 	if recDup.Code != http.StatusOK {
 		t.Fatalf("expected 200 for duplicate subscribe, got %d", recDup.Code)
+	}
+	var guestDupResp struct {
+		UnsubscribeToken string `json:"unsubscribe_token"`
+	}
+	if err := json.Unmarshal(recDup.Body.Bytes(), &guestDupResp); err != nil {
+		t.Fatalf("decode duplicate response: %v", err)
+	}
+	if guestDupResp.UnsubscribeToken != "" {
+		t.Fatalf("expected duplicate guest 200 not to leak unsubscribe_token, got %q", guestDupResp.UnsubscribeToken)
+	}
+
+	recBadUnsub := httptest.NewRecorder()
+	h.ServeHTTP(recBadUnsub, httptest.NewRequest(http.MethodPost, "/api/alerts/restock/unsubscribe", bytes.NewBufferString(`{"subscription_id":"sub_1","token":"bad"}`)))
+	if recBadUnsub.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid guest unsubscribe token, got %d", recBadUnsub.Code)
+	}
+
+	recGuestUnsub := httptest.NewRecorder()
+	h.ServeHTTP(recGuestUnsub, httptest.NewRequest(http.MethodPost, "/api/alerts/restock/unsubscribe", bytes.NewBufferString(`{"subscription_id":"`+guestCreatedResp.Subscription.ID+`","token":"`+guestCreatedResp.UnsubscribeToken+`"}`)))
+	if recGuestUnsub.Code != http.StatusOK {
+		t.Fatalf("expected 200 for guest POST unsubscribe, got %d body=%s", recGuestUnsub.Code, recGuestUnsub.Body.String())
+	}
+
+	recGuest2 := httptest.NewRecorder()
+	h.ServeHTTP(recGuest2, httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1","email":"guest2@example.com"}`)))
+	if recGuest2.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for guest2 subscribe, got %d", recGuest2.Code)
+	}
+	var guest2Resp struct {
+		Subscription     alerts.Subscription `json:"subscription"`
+		UnsubscribeToken string              `json:"unsubscribe_token"`
+	}
+	_ = json.Unmarshal(recGuest2.Body.Bytes(), &guest2Resp)
+	recGuestGetUnsub := httptest.NewRecorder()
+	h.ServeHTTP(recGuestGetUnsub, httptest.NewRequest(http.MethodGet, "/api/alerts/restock/unsubscribe?id="+guest2Resp.Subscription.ID+"&token="+guest2Resp.UnsubscribeToken, nil))
+	if recGuestGetUnsub.Code != http.StatusOK || !strings.Contains(recGuestGetUnsub.Body.String(), `<form method="POST" action="/api/alerts/restock/unsubscribe">`) {
+		t.Fatalf("expected 200 confirmation form on GET unsubscribe link, got %d body=%s", recGuestGetUnsub.Code, recGuestGetUnsub.Body.String())
+	}
+	if _, stillPresent := alertsSvc.subs["p1:guest2@example.com"]; !stillPresent {
+		t.Fatal("expected GET unsubscribe link not to cancel subscription")
+	}
+
+	formVals := url.Values{}
+	formVals.Set("subscription_id", guest2Resp.Subscription.ID)
+	formVals.Set("token", guest2Resp.UnsubscribeToken)
+	reqFormUnsub := httptest.NewRequest(http.MethodPost, "/api/alerts/restock/unsubscribe", strings.NewReader(formVals.Encode()))
+	reqFormUnsub.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recFormUnsub := httptest.NewRecorder()
+	h.ServeHTTP(recFormUnsub, reqFormUnsub)
+	if recFormUnsub.Code != http.StatusOK || !strings.Contains(recFormUnsub.Body.String(), "Restock alert cancelled") {
+		t.Fatalf("expected 200 HTML confirmation on form POST unsubscribe, got %d body=%s", recFormUnsub.Code, recFormUnsub.Body.String())
+	}
+	if _, stillPresent := alertsSvc.subs["p1:guest2@example.com"]; stillPresent {
+		t.Fatal("expected form POST unsubscribe to cancel subscription")
+	}
+
+	recGuest3 := httptest.NewRecorder()
+	h.ServeHTTP(recGuest3, httptest.NewRequest(http.MethodPost, "/api/alerts/restock", bytes.NewBufferString(`{"product_id":"p1","email":"guest3@example.com"}`)))
+	var guest3Resp struct {
+		Subscription     alerts.Subscription `json:"subscription"`
+		UnsubscribeToken string              `json:"unsubscribe_token"`
+	}
+	_ = json.Unmarshal(recGuest3.Body.Bytes(), &guest3Resp)
+	reqOneClick := httptest.NewRequest(http.MethodPost, "/api/alerts/restock/unsubscribe?id="+guest3Resp.Subscription.ID+"&token="+guest3Resp.UnsubscribeToken, strings.NewReader("List-Unsubscribe=One-Click"))
+	reqOneClick.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recOneClick := httptest.NewRecorder()
+	h.ServeHTTP(recOneClick, reqOneClick)
+	if recOneClick.Code != http.StatusOK {
+		t.Fatalf("expected 200 for RFC 8058 one-click POST unsubscribe, got %d body=%s", recOneClick.Code, recOneClick.Body.String())
+	}
+	if _, stillPresent := alertsSvc.subs["p1:guest3@example.com"]; stillPresent {
+		t.Fatal("expected RFC 8058 one-click POST to cancel subscription")
 	}
 
 	recBad := httptest.NewRecorder()

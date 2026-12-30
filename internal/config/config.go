@@ -43,11 +43,12 @@ type Config struct {
 	BootstrapOwnerEmail string
 	LocalDev            bool
 
-	SMTPHost     string
-	SMTPPort     int
-	SMTPUsername string
-	SMTPPassword string
-	SMTPFrom     string
+	SMTPHost          string
+	SMTPPort          int
+	SMTPUsername      string
+	SMTPPassword      string
+	SMTPFrom          string
+	AlertsTokenSecret string
 }
 
 func Load(get func(string) string) (Config, error) {
@@ -273,6 +274,7 @@ func Load(get func(string) string) (Config, error) {
 		c.SMTPPassword = strings.TrimSpace(string(data))
 	}
 	c.SMTPFrom = strings.TrimSpace(get("GO_SMTP_FROM"))
+	c.AlertsTokenSecret = strings.TrimSpace(get("GO_ALERTS_TOKEN_SECRET"))
 
 	if c.DatabaseURL != "" {
 		u, e := url.Parse(c.DatabaseURL)

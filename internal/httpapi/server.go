@@ -130,6 +130,7 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	var exchangeStore ExchangeService
 	var reportStore ReportService
 	var alertsStore AlertsService
+	var alertsCfg AlertsConfig
 
 	for _, d := range deps {
 		switch v := d.(type) {
@@ -157,6 +158,8 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 			reportStore = v
 		case AlertsService:
 			alertsStore = v
+		case AlertsConfig:
+			alertsCfg = v
 		}
 	}
 
@@ -248,7 +251,7 @@ func New(address string, timeout time.Duration, ping Ping, deps ...any) *API {
 	registerOperationsRoutes(mux, operationsStore, proxyChecker)
 	registerExchangeRoutes(mux, exchangeStore, proxyChecker)
 	registerReportRoutes(mux, reportStore, proxyChecker)
-	registerAlertsRoutes(mux, alertsStore, authService, proxyChecker, alertsLimiter, timeout)
+	registerAlertsRoutes(mux, alertsStore, alertsCfg, authService, proxyChecker, alertsLimiter, timeout)
 
 	catalogHandler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

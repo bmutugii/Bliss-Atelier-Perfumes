@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,9 +14,16 @@ import (
 	"github.com/dev-bramwel/Bliss-Atelier-Perfumes/internal/auth"
 )
 
+type AlertsConfig struct {
+	EmailEnabled bool
+	TokenSecret  string
+}
+
 type AlertsService interface {
 	Subscribe(ctx context.Context, productID, userID, email string) (*alerts.Subscription, bool, error)
 	Unsubscribe(ctx context.Context, userID, productID string) (bool, error)
+	VerifyUnsubscribeLink(ctx context.Context, subscriptionID, token, secret string) (string, bool, error)
+	UnsubscribeByToken(ctx context.Context, subscriptionID, token, secret string) (bool, error)
 	ListAccountAlerts(ctx context.Context, userID string) (*alerts.AccountAlerts, error)
 	MarkNotificationRead(ctx context.Context, userID, notificationID string) (bool, error)
 	MarkAllRead(ctx context.Context, userID string) (int64, error)
@@ -24,6 +32,7 @@ type AlertsService interface {
 func registerAlertsRoutes(
 	mux *http.ServeMux,
 	store AlertsService,
+	cfg AlertsConfig,
 	authService *auth.Service,
 	checker *TrustedProxyChecker,
 	limiter Limiter,
@@ -31,6 +40,13 @@ func registerAlertsRoutes(
 ) {
 	if store == nil {
 		return
+	}
+
+	handleCapabilities := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		respond(w, http.StatusOK, map[string]any{
+			"email_enabled": cfg.EmailEnabled,
+		})
 	}
 
 	requireAuthed := func(w http.ResponseWriter, r *http.Request, requireCSRF bool) (*auth.User, bool) {
@@ -88,6 +104,13 @@ func registerAlertsRoutes(
 			}
 		}
 
+		if userID == "" && !cfg.EmailEnabled {
+			respond(w, http.StatusServiceUnavailable, map[string]string{
+				"error": "guest email restock alerts require email delivery; sign in with Google for in-app alerts",
+			})
+			return
+		}
+
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		sub, created, err := store.Subscribe(ctx, req.ProductID, userID, email)
@@ -112,10 +135,135 @@ func registerAlertsRoutes(
 			statusText = "subscribed"
 			code = http.StatusCreated
 		}
-		respond(w, code, map[string]any{
+		resp := map[string]any{
 			"status":       statusText,
 			"subscription": sub,
-		})
+		}
+		if userID == "" && created && cfg.TokenSecret != "" {
+			if tok := alerts.UnsubscribeToken(cfg.TokenSecret, sub.ID, sub.ProductID, sub.Email); tok != "" {
+				resp["unsubscribe_token"] = tok
+			}
+		}
+		respond(w, code, resp)
+	}
+
+	handleGuestUnsubscribePOST := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ip := SafeClientIP(r, checker)
+		if limiter != nil && !limiter.Allow(r.Context(), ip) {
+			w.Header().Set("Retry-After", "60")
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
+			return
+		}
+
+		contentType := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+		wantsJSON := strings.Contains(r.Header.Get("Accept"), "application/json") || strings.HasPrefix(contentType, "application/json")
+
+		var subID, token string
+		if strings.HasPrefix(contentType, "application/x-www-form-urlencoded") || strings.HasPrefix(contentType, "multipart/form-data") {
+			if err := r.ParseForm(); err != nil {
+				respond(w, http.StatusBadRequest, map[string]string{"error": "invalid form payload"})
+				return
+			}
+			subID = strings.TrimSpace(r.PostFormValue("subscription_id"))
+			if subID == "" {
+				subID = strings.TrimSpace(r.URL.Query().Get("id"))
+			}
+			token = strings.TrimSpace(r.PostFormValue("token"))
+			if token == "" {
+				token = strings.TrimSpace(r.URL.Query().Get("token"))
+			}
+		} else if strings.TrimSpace(r.URL.Query().Get("id")) != "" && strings.TrimSpace(r.URL.Query().Get("token")) != "" && !strings.HasPrefix(contentType, "application/json") {
+			subID = strings.TrimSpace(r.URL.Query().Get("id"))
+			token = strings.TrimSpace(r.URL.Query().Get("token"))
+		} else {
+			wantsJSON = true
+			var req struct {
+				SubscriptionID string `json:"subscription_id"`
+				Token          string `json:"token"`
+			}
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil {
+				respond(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON payload"})
+				return
+			}
+			subID = strings.TrimSpace(req.SubscriptionID)
+			token = strings.TrimSpace(req.Token)
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		cancelled, err := store.UnsubscribeByToken(ctx, subID, token, cfg.TokenSecret)
+		if err != nil {
+			if errors.Is(err, alerts.ErrInvalidUnsubscribeToken) {
+				if wantsJSON {
+					respond(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Invalid Unsubscribe Link</title></head><body><h1>Invalid or expired unsubscribe link</h1><p><a href="/">Return to Bliss Atelier Perfumes</a></p></body></html>`))
+				return
+			}
+			slog.ErrorContext(ctx, "guest_restock_unsubscribe_failed", "reason", err.Error())
+			respond(w, http.StatusInternalServerError, map[string]string{"error": "could not cancel restock alert"})
+			return
+		}
+		if wantsJSON {
+			respond(w, http.StatusOK, map[string]any{"cancelled": cancelled})
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Restock Alert Cancelled</title></head><body><h1>Restock alert cancelled</h1><p>You will not receive further restock alerts for this fragrance.</p><p><a href="/">Return to Bliss Atelier Perfumes</a></p></body></html>`))
+	}
+
+	handleGuestUnsubscribeGET := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		ip := SafeClientIP(r, checker)
+		if limiter != nil && !limiter.Allow(r.Context(), ip) {
+			w.Header().Set("Retry-After", "60")
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests"})
+			return
+		}
+		subID := strings.TrimSpace(r.URL.Query().Get("id"))
+		token := strings.TrimSpace(r.URL.Query().Get("token"))
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		productName, active, err := store.VerifyUnsubscribeLink(ctx, subID, token, cfg.TokenSecret)
+		if err != nil {
+			if errors.Is(err, alerts.ErrInvalidUnsubscribeToken) {
+				if strings.Contains(r.Header.Get("Accept"), "application/json") {
+					respond(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+					return
+				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Invalid Unsubscribe Link</title></head><body><h1>Invalid or expired unsubscribe link</h1><p><a href="/">Return to Bliss Atelier Perfumes</a></p></body></html>`))
+				return
+			}
+			slog.ErrorContext(ctx, "guest_restock_unsubscribe_get_failed", "reason", err.Error())
+			respond(w, http.StatusInternalServerError, map[string]string{"error": "could not verify unsubscribe link"})
+			return
+		}
+		if strings.Contains(r.Header.Get("Accept"), "application/json") {
+			respond(w, http.StatusOK, map[string]any{
+				"active":       active,
+				"product_name": productName,
+			})
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		safeName := html.EscapeString(productName)
+		if !active {
+			_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Restock Alert</title></head><body><h1>Restock alert already inactive</h1><p>No active restock alert remains for ` + safeName + `.</p><p><a href="/">Return to Bliss Atelier Perfumes</a></p></body></html>`))
+			return
+		}
+		safeID := html.EscapeString(subID)
+		safeToken := html.EscapeString(token)
+		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Confirm Unsubscribe</title></head><body><h1>Cancel restock alert</h1><p>Confirm that you want to stop restock alerts for ` + safeName + `.</p><form method="POST" action="/api/alerts/restock/unsubscribe"><input type="hidden" name="subscription_id" value="` + safeID + `"><input type="hidden" name="token" value="` + safeToken + `"><button type="submit">Confirm unsubscribe</button></form><p><a href="/">Return to Bliss Atelier Perfumes</a></p></body></html>`))
 	}
 
 	handleList := func(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +345,10 @@ func registerAlertsRoutes(
 	}
 
 	for _, prefix := range []string{"", "/api"} {
+		mux.HandleFunc("GET "+prefix+"/alerts/capabilities", handleCapabilities)
 		mux.HandleFunc("POST "+prefix+"/alerts/restock", handleSubscribe)
+		mux.HandleFunc("POST "+prefix+"/alerts/restock/unsubscribe", handleGuestUnsubscribePOST)
+		mux.HandleFunc("GET "+prefix+"/alerts/restock/unsubscribe", handleGuestUnsubscribeGET)
 		mux.HandleFunc("GET "+prefix+"/account/alerts", handleList)
 		mux.HandleFunc("DELETE "+prefix+"/account/alerts/subscriptions/{productId}", handleUnsubscribe)
 		mux.HandleFunc("POST "+prefix+"/account/alerts/notifications/{id}/read", handleMarkRead)
