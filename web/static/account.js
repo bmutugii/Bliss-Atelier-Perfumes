@@ -145,12 +145,25 @@ if (typeof document !== "undefined") {
 
     tabs.forEach((btn) => {
       btn.addEventListener("click", () => {
-        activateTab(btn.dataset.accountTab);
+        const target = btn.dataset.accountTab;
+        activateTab(target);
+        if (typeof window !== "undefined" && window.history?.replaceState && target) {
+          window.history.replaceState(null, "", `#${target}`);
+        }
       });
     });
 
-    if (typeof window !== "undefined" && window.location.hash === "#alerts") {
-      activateTab("alerts");
+    function syncTabFromHash() {
+      if (typeof window === "undefined") return;
+      const raw = String(window.location.hash || "").replace(/^#/, "");
+      if (raw && panels[raw]) {
+        activateTab(raw);
+      }
+    }
+
+    syncTabFromHash();
+    if (typeof window !== "undefined") {
+      window.addEventListener("hashchange", syncTabFromHash);
     }
 
     function currentScope() {
@@ -427,6 +440,8 @@ if (typeof document !== "undefined") {
       });
     }
 
+    let alertsRenderSeq = 0;
+
     async function renderAlerts() {
       const notifListEl = $("accountNotificationsList");
       const notifEmptyEl = $("accountNotificationsEmpty");
@@ -436,6 +451,9 @@ if (typeof document !== "undefined") {
       const markAllBtn = $("markAllAlertsReadBtn");
       const tabBadge = $("accountAlertsTabBadge");
       if (!notifListEl || !subListEl) return;
+
+      const seq = ++alertsRenderSeq;
+      const expectedUserId = shop?.user?.id || "";
 
       const setBadges = (count) => {
         const n = Number(count || 0);
@@ -466,6 +484,9 @@ if (typeof document !== "undefined") {
       if (statusEl) statusEl.textContent = "Loading restock alerts...";
       try {
         const data = await shop.request("/account/alerts");
+        if (seq !== alertsRenderSeq || (shop?.user?.id || "") !== expectedUserId) {
+          return;
+        }
         const notifications = Array.isArray(data.notifications)
           ? data.notifications
           : [];
@@ -586,6 +607,9 @@ if (typeof document !== "undefined") {
             });
         }
       } catch (error) {
+        if (seq !== alertsRenderSeq || (shop?.user?.id || "") !== expectedUserId) {
+          return;
+        }
         if (statusEl) {
           statusEl.textContent = error.message || "Unable to load alerts.";
         }
