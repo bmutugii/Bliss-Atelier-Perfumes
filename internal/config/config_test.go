@@ -205,3 +205,27 @@ func TestSEOConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestSMTPRequiresPublicSiteURL(t *testing.T) {
+	if _, err := Load(func(k string) string {
+		if k == "GO_SMTP_HOST" {
+			return "smtp.example.com"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("expected GO_SMTP_HOST without GO_PUBLIC_SITE_URL to fail")
+	}
+	cfg, err := Load(func(k string) string {
+		switch k {
+		case "GO_SMTP_HOST":
+			return "smtp.example.com"
+		case "GO_PUBLIC_SITE_URL":
+			return "https://shop.example.com"
+		default:
+			return ""
+		}
+	})
+	if err != nil || cfg.SMTPHost != "smtp.example.com" || cfg.PublicSiteURL != "https://shop.example.com" {
+		t.Fatalf("expected valid SMTP config with public site URL, got cfg=%+v err=%v", cfg, err)
+	}
+}
